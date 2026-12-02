@@ -1,0 +1,14 @@
+*.iml
+.gradle
+/.idea/
+/local.properties
+.DS_Store
+/build
+/captures
+.externalNativeBuild
+.cxx
+local.properties
+
+# Local AI assistant instructions and private docs (not for GitHub)
+/.claude/
+/docs/
