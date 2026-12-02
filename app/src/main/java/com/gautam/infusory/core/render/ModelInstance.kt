@@ -1,0 +1,132 @@
+package com.gautam.infusory.core.render
+
+import androidx.annotation.MainThread
+import com.google.android.filament.Camera
+import com.google.android.filament.Engine
+import com.google.android.filament.EntityManager
+import com.google.android.filament.IndirectLight
+import com.google.android.filament.View
+import com.google.android.filament.Viewport
+import com.google.android.filament.gltfio.AssetLoader
+import com.google.android.filament.gltfio.FilamentAsset
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/**
+ * One 3D model on screen, with everything Filament needs to draw it on its own:
+ * - [asset]: the loaded glTF (meshes, materials, textures).
+ * - a [Scene][com.google.android.filament.Scene]: the list of things to draw (model + lights).
+ * - a [Camera]: where we look from.
+ * - a [View]: "draw this scene, through this camera, into this rectangle of the screen".
+ *
+ * Because each model has its own View, many models can share one surface: each just draws
+ * into a different viewport rectangle.
+ *
+ * Created and destroyed only by [SceneRenderer], on the main thread.
+ */
+@MainThread
+class ModelInstance internal constructor(
+    private val engine: Engine,
+    private val asset: FilamentAsset,
+    sunEntity: Int,
+    indirectLight: IndirectLight,
+) {
+    internal val view: View = engine.createView()
+    private val scene = engine.createScene()
+    private val cameraEntity = EntityManager.get().create()
+    private val camera = engine.createCamera(cameraEntity)
+
+    /** Radius of a sphere that fully contains the model after [fitIntoUnitCube]. */
+    private val boundingRadius: Float
+
+    init {
+        scene.indirectLight = indirectLight
+        scene.addEntity(sunEntity)
+        scene.addEntities(asset.entities)
+
+        boundingRadius = fitIntoUnitCube()
+
+        // Physically based camera settings; together with the light intensities in
+        // SceneRenderer they decide how bright the image is.
+        camera.setExposure(APERTURE, SHUTTER_SPEED, ISO)
+        val distance = boundingRadius / sin(Math.toRadians(FOV_DEGREES / 2)).toFloat()
+        camera.lookAt(
+            0.0, 0.0, distance.toDouble(), // eye: in front of the model
+            0.0, 0.0, 0.0,                 // target: model centre
+            0.0, 1.0, 0.0,                 // up direction
+        )
+
+        view.scene = scene
+        view.camera = camera
+        // Shadows are the most expensive default; SSAO, bloom, MSAA and SSR are off by default.
+        view.isShadowingEnabled = false
+    }
+
+    /**
+     * Sets the screen rectangle this model is drawn into, in Filament's coordinates
+     * (origin at the BOTTOM-left of the surface, not top-left like Android views).
+     */
+    fun setViewport(left: Int, bottom: Int, width: Int, height: Int) {
+        if (width <= 0 || height <= 0) return
+        view.viewport = Viewport(left, bottom, width, height)
+
+        // Apply the field of view to the narrower side, so the model always fits whether
+        // the rectangle is wide or tall. The projection follows the rectangle's shape, which
+        // is what makes the model scale with its box later.
+        val aspect = width.toDouble() / height
+        val fovAxis = if (aspect >= 1.0) Camera.Fov.VERTICAL else Camera.Fov.HORIZONTAL
+        camera.setProjection(FOV_DEGREES, aspect, NEAR_PLANE, FAR_PLANE, fovAxis)
+    }
+
+    /**
+     * Frees every GPU and native resource this model owns. The caller must make sure the
+     * resource loader is no longer streaming this asset.
+     */
+    internal fun destroy(assetLoader: AssetLoader) {
+        scene.removeEntities(asset.entities)
+        assetLoader.destroyAsset(asset)
+        engine.destroyView(view)
+        engine.destroyScene(scene)
+        engine.destroyCameraComponent(cameraEntity)
+        EntityManager.get().destroy(cameraEntity)
+    }
+
+    /**
+     * Models come in any size and position (a lung in metres, a microscope in centimetres).
+     * Scale and move the model so it is centred at the origin and fits a 2x2x2 cube; then
+     * one camera setup works for every model.
+     *
+     * @return radius of the sphere around the fitted model.
+     */
+    private fun fitIntoUnitCube(): Float {
+        val box = asset.boundingBox
+        val center = box.center
+        val half = box.halfExtent
+        val maxHalf = maxOf(half[0], half[1], half[2])
+        if (maxHalf <= 0f) return 1f
+
+        val s = 1f / maxHalf
+        // 4x4 column-major matrix: uniform scale, then translate the centre to the origin.
+        val transform = floatArrayOf(
+            s, 0f, 0f, 0f,
+            0f, s, 0f, 0f,
+            0f, 0f, s, 0f,
+            -center[0] * s, -center[1] * s, -center[2] * s, 1f,
+        )
+        val tm = engine.transformManager
+        tm.setTransform(tm.getInstance(asset.root), transform)
+
+        return sqrt(half[0] * half[0] + half[1] * half[1] + half[2] * half[2]) * s
+    }
+
+    private companion object {
+        const val FOV_DEGREES = 45.0
+        const val NEAR_PLANE = 0.05
+        const val FAR_PLANE = 50.0
+
+        // "Sunny 16" exposure: matches a sun of ~100,000 lux.
+        const val APERTURE = 16f
+        const val SHUTTER_SPEED = 1f / 125f
+        const val ISO = 100f
+    }
+}

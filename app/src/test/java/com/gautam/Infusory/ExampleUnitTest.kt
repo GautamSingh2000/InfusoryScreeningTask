@@ -1,4 +1,4 @@
-package com.gautam.Infusory
+package com.gautam.infusory
 
 import org.junit.Test
 

@@ -4,15 +4,13 @@ plugins {
 }
 
 android {
-    namespace = "com.gautam.Infusory"
+    namespace = "com.gautam.infusory"
     compileSdk {
-        version = release(36) {
-            minorApiLevel = 1
-        }
+        version = release(37)
     }
 
     defaultConfig {
-        applicationId = "com.gautam.Infusory"
+        applicationId = "com.gautam.infusory"
         minSdk = 24
         targetSdk = 36
         versionCode = 1
@@ -35,6 +33,11 @@ android {
     buildFeatures {
         compose = true
     }
+    androidResources {
+        // Store .glb files uncompressed in the APK: they are already compact binary,
+        // and uncompressed assets can be read directly without inflating them first.
+        noCompress += "glb"
+    }
 }
 
 dependencies {
@@ -46,6 +49,9 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.filament.android)
+    implementation(libs.filament.gltfio.android)
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)

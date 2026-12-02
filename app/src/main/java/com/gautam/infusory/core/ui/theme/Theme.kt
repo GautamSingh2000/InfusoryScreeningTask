@@ -1,4 +1,4 @@
-package com.gautam.Infusory.ui.theme
+package com.gautam.infusory.core.ui.theme
 
 import android.app.Activity
 import android.os.Build
