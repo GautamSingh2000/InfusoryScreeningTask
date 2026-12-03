@@ -17,14 +17,37 @@ android {
         versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        ndk {
+            // Real phones only. armeabi-v7a matters: many cheap phones run a 32-bit Android.
+            // x86/x86_64 (emulators only) would add ~13 MB of Filament libraries to the APK.
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
 
     buildTypes {
         release {
-            optimization {
-                enable = false
-            }
+            // R8: removes unused code and resources, shortens names, optimises bytecode.
+            // Filament's AARs ship their own keep rules for the classes its C++ code calls;
+            // labels are parsed through the JsonElement tree, so kotlinx.serialization needs none.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
         }
+        // Release code (R8 on) that can be installed and profiled: debug signing key and
+        // android:profileable, so Perfetto / Memory Profiler / gfxinfo can read it. Measure
+        // performance on THIS build, never on debug (debug Compose is several times slower).
+        create("profile") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            isProfileable = true
+            matchingFallbacks += "release"
+        }
+    }
+    sourceSets {
+        // The profile build measures release code but keeps the debug-only tools (the
+        // performance HUD); release gets their no-op twins from src/release.
+        getByName("profile").kotlin.srcDir("src/debug/java")
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11

@@ -78,6 +78,18 @@ fun List<ModelBox>.withBoxOnTop(boxId: Long): List<ModelBox> {
 }
 
 /**
+ * The box on top at screen point ([x], [y]), or null if the point is on no box. The list order
+ * is the z-order (last = on top), so the search goes from the end. This decides which box a
+ * gesture belongs to.
+ */
+fun List<ModelBox>.topmostAt(x: Float, y: Float): ModelBox? {
+    for (i in lastIndex downTo 0) { // index loop: called on every touch-down, no Iterator
+        if (this[i].bounds.contains(x, y)) return this[i]
+    }
+    return null
+}
+
+/**
  * The area the boxes live in (the whole screen), in pixels.
  *
  * @property minBoxSide the smallest a box may be pinched to. Comes from dp, so a box stays big
@@ -108,6 +120,10 @@ data class ModelBounds(
     val width: Float,
     val height: Float,
 ) {
+
+    /** True if the point ([x], [y]) is inside (left/top edge included, right/bottom excluded). */
+    fun contains(x: Float, y: Float): Boolean =
+        x >= left && x < left + width && y >= top && y < top + height
 
     /** Moved by a finger drag of ([dx], [dy]) pixels. */
     fun movedBy(dx: Float, dy: Float, area: ModelArea): ModelBounds {

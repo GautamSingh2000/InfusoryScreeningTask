@@ -14,8 +14,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -28,6 +30,7 @@ import com.gautam.infusory.features.models.domain.model.ModelEntry
 import com.gautam.infusory.features.models.presentation.viewer.components.ModelBoxOverlay
 import com.gautam.infusory.features.models.presentation.viewer.components.ModelPickerSheet
 import com.gautam.infusory.features.models.presentation.viewer.components.ModelSceneView
+import com.gautam.infusory.features.models.presentation.viewer.components.detectModelBoxGestures
 import org.koin.compose.viewmodel.koinViewModel
 
 /**
@@ -84,41 +87,60 @@ private fun ModelViewerContent(
 
     val minBoxSidePx = with(LocalDensity.current) { MinBoxSide.toPx() }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .onSizeChanged { onContainerSized(it.width, it.height, minBoxSidePx) },
-    ) {
-        // Layer 1: all the 3D, in one SurfaceView.
+    // The gesture handler is started once (pointerInput(Unit)) and must not restart mid-gesture,
+    // so it reads the LATEST boxes and callbacks through these.
+    val currentBoxes by rememberUpdatedState(state.boxes)
+    val currentOnBoxTouched by rememberUpdatedState(onBoxTouched)
+    val currentOnBoxDragged by rememberUpdatedState(onBoxDragged)
+    val currentOnBoxPinched by rememberUpdatedState(onBoxPinched)
+
+    Box(Modifier.fillMaxSize()) {
+        // Layer 1: all the 3D (one SurfaceView) and the labels. Display only: it sits UNDER
+        // the box layer, which covers the whole screen, so it never receives a touch.
         ModelSceneView(
             boxes = state.boxes,
             onModelFailed = onModelFailed,
             modifier = Modifier.fillMaxSize(),
         )
 
-        // Layer 2: one transparent touch box per model, exactly over its 3D rectangle. Same
-        // order as the 3D draw order, so the box drawn on top is also the one that gets touched.
-        for (box in state.boxes) {
-            // key(): each box keeps its own gesture state even when the list changes. When a
-            // box is brought to the front, Compose MOVES its node instead of rebuilding it,
-            // so a drag that started the reorder keeps going.
-            key(box.id) {
-                ModelBoxOverlay(
-                    modelName = box.entry.displayName,
-                    bounds = box.bounds,
-                    mode = box.mode,
-                    areLabelsVisible = box.areLabelsVisible,
-                    onTouched = { onBoxTouched(box.id) },
-                    onDrag = { mode, dx, dy -> onBoxDragged(box.id, mode, dx, dy) },
-                    onPinch = { mode, zoom -> onBoxPinched(box.id, mode, zoom) },
-                    onModeToggled = { onBoxModeToggled(box.id) },
-                    onLabelsToggled = { onBoxLabelsToggled(box.id) },
-                    onClose = { onBoxClosed(box.id) },
-                )
+        // The box layer: every box, with ONE gesture handler for all of them. As the parent
+        // of every box it sees each finger first, so the first finger's box owns the whole
+        // gesture, wherever the other fingers land (see detectModelBoxGestures).
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .onSizeChanged { onContainerSized(it.width, it.height, minBoxSidePx) }
+                .pointerInput(Unit) {
+                    detectModelBoxGestures(
+                        boxAt = { currentBoxes.topmostAt(it.x, it.y) },
+                        onTouched = { currentOnBoxTouched(it) },
+                        onDrag = { id, mode, dx, dy -> currentOnBoxDragged(id, mode, dx, dy) },
+                        onPinch = { id, mode, zoom -> currentOnBoxPinched(id, mode, zoom) },
+                    )
+                },
+        ) {
+            // Layer 2: one transparent box per model (outline + buttons), exactly over its 3D
+            // rectangle. Same order as the 3D draw order and as topmostAt(): the box drawn on
+            // top is also the one a touch goes to.
+            for (box in state.boxes) {
+                // key(): when a box is brought to the front, Compose MOVES its node instead of
+                // rebuilding it (no flicker, buttons keep their pressed state).
+                key(box.id) {
+                    ModelBoxOverlay(
+                        modelName = box.entry.displayName,
+                        bounds = box.bounds,
+                        mode = box.mode,
+                        areLabelsVisible = box.areLabelsVisible,
+                        onModeToggled = { onBoxModeToggled(box.id) },
+                        onLabelsToggled = { onBoxLabelsToggled(box.id) },
+                        onClose = { onBoxClosed(box.id) },
+                    )
+                }
             }
         }
 
-        // Layer 3: controls, above the boxes, so a box can never cover them.
+        // Layer 3: controls, OUTSIDE the box layer and above it: a box can never cover them,
+        // and tapping them never touches a box.
         ExtendedFloatingActionButton(
             onClick = onAddModelClick,
             icon = { Icon(painterResource(R.drawable.ic_add), contentDescription = null) },

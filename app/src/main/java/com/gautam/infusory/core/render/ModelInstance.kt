@@ -10,6 +10,7 @@ import com.google.android.filament.Viewport
 import com.google.android.filament.gltfio.AssetLoader
 import com.google.android.filament.gltfio.FilamentAsset
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -32,6 +33,7 @@ class ModelInstance internal constructor(
     sunEntity: Int,
     indirectLight: IndirectLight,
     labelNodeNames: List<String>,
+    drawDirect: Boolean,
 ) {
     internal val view: View = engine.createView()
     private val scene = engine.createScene()
@@ -106,11 +108,7 @@ class ModelInstance internal constructor(
 
         view.scene = scene
         view.camera = camera
-        // Shadows are the most expensive default; SSAO, bloom, MSAA and SSR are off by default.
-        view.isShadowingEnabled = false
-        // Pixels where the model isn't are left see-through, so a box shows the background
-        // (and any box behind it) instead of a solid rectangle.
-        view.blendMode = View.BlendMode.TRANSLUCENT
+        view.applySharedSurfaceSettings(drawDirect)
     }
 
     /** Adds the model's meshes to its scene. Called once its geometry is on the GPU. */
@@ -237,17 +235,26 @@ class ModelInstance internal constructor(
     }
 
     /**
-     * Turns the stored box rectangle into Filament's viewport.
+     * Turns the stored box rectangle (view pixels) into Filament's viewport (surface pixels).
      *
-     * Filament's origin is the BOTTOM-left of the surface, Android's is the top-left, so the
-     * vertical position is flipped: bottom = surfaceHeight - (top + height).
+     * - [scaleX]/[scaleY]: surface pixels per view pixel; below 1 when the surface is drawn at
+     *   a lower resolution than the screen (render scale). Edges are scaled, then rounded, so
+     *   neighbouring boxes never get a gap or overlap from rounding.
+     * - Filament's origin is the BOTTOM-left of the surface, Android's is the top-left, so the
+     *   vertical position is flipped: bottom = surfaceHeight - boxBottom.
+     *
+     * Labels keep using the view-pixel rectangle: they are drawn by Android, not by Filament.
      */
-    internal fun applyViewport(surfaceHeight: Int) {
+    internal fun applyViewport(surfaceHeight: Int, scaleX: Float, scaleY: Float) {
         if (!hasArea || surfaceHeight <= 0) return
-        viewport.left = left
-        viewport.bottom = surfaceHeight - (top + height)
-        viewport.width = width
-        viewport.height = height
+        val surfaceLeft = (left * scaleX).roundToInt()
+        val surfaceRight = ((left + width) * scaleX).roundToInt()
+        val surfaceTop = (top * scaleY).roundToInt()
+        val surfaceBottom = ((top + height) * scaleY).roundToInt()
+        viewport.left = surfaceLeft
+        viewport.bottom = surfaceHeight - surfaceBottom
+        viewport.width = maxOf(1, surfaceRight - surfaceLeft)
+        viewport.height = maxOf(1, surfaceBottom - surfaceTop)
         view.viewport = viewport
 
         // Apply the field of view to the narrower side, so the model always fits whether

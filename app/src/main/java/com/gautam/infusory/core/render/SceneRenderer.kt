@@ -12,8 +12,9 @@ import com.google.android.filament.Engine
 import com.google.android.filament.EntityManager
 import com.google.android.filament.IndirectLight
 import com.google.android.filament.LightManager
+import com.google.android.filament.Renderer
 import com.google.android.filament.SwapChain
-import com.google.android.filament.View
+import com.google.android.filament.SwapChainFlags
 import com.google.android.filament.Viewport
 import com.google.android.filament.android.DisplayHelper
 import com.google.android.filament.android.UiHelper
@@ -21,6 +22,8 @@ import com.google.android.filament.gltfio.AssetLoader
 import com.google.android.filament.gltfio.ResourceLoader
 import com.google.android.filament.gltfio.UbershaderProvider
 import java.nio.ByteBuffer
+import kotlin.math.pow
+import kotlin.math.roundToInt
 
 /**
  * The single owner of Filament for the whole screen:
@@ -46,6 +49,12 @@ class SceneRenderer(context: Context) : DefaultLifecycleObserver {
     private val displayHelper = DisplayHelper(context)
     private val choreographer = Choreographer.getInstance()
 
+    /**
+     * The fast path (see [applySharedSurfaceSettings]): views drawn straight to an sRGB swap
+     * chain, no post-processing. Decided once, from what this phone's GPU driver supports.
+     */
+    private val drawDirect = SwapChain.isSRGBSwapChainSupported(engine)
+
     // glTF loading: materials are prebuilt "ubershaders" shipped in the gltfio library.
     private val materialProvider = UbershaderProvider(engine)
     private val assetLoader = AssetLoader(engine, materialProvider, EntityManager.get())
@@ -58,14 +67,14 @@ class SceneRenderer(context: Context) : DefaultLifecycleObserver {
     // Filament clears the screen while drawing the first View of a frame. With no model on
     // screen there is no View, so nothing would clear it (it stays black or shows the last
     // frame). This empty full-screen View is drawn only then, and does nothing but clear.
-    // It keeps the same settings as model views (post-processing on), so the background
-    // colour is identical whether or not models are on screen.
+    // It uses the same settings as model views, so the background colour is identical
+    // whether or not models are on screen.
     private val backgroundScene = engine.createScene()
     private val backgroundCameraEntity = EntityManager.get().create()
     private val backgroundView = engine.createView().apply {
         scene = backgroundScene
         camera = engine.createCamera(backgroundCameraEntity)
-        blendMode = View.BlendMode.TRANSLUCENT
+        applySharedSurfaceSettings(drawDirect)
     }
 
     /** Every model, in draw order: the last one is drawn last, i.e. on top. */
@@ -86,7 +95,21 @@ class SceneRenderer(context: Context) : DefaultLifecycleObserver {
     var onFrameDrawn: (() -> Unit)? = null
 
     private var swapChain: SwapChain? = null
+    private var surfaceView: SurfaceView? = null
     private var surfaceHeight = 0
+
+    // Adaptive render scale (see RenderScaleGovernor and applyRenderScale).
+    private val renderScaleGovernor = RenderScaleGovernor()
+    // Surface buffer pixels per view pixel; exact, from the real sizes (see onResized).
+    private var surfaceScaleX = 1f
+    private var surfaceScaleY = 1f
+    private var desiredWidth = 0
+    private var desiredHeight = 0
+    // When the last frame was drawn while drawing back to back; 0 = not drawing continuously.
+    private var lastContinuousDrawNanos = 0L
+
+    /** Fraction of the screen's resolution the 3D is drawn at, per side (1 = full). */
+    val renderScale: Float get() = renderScaleGovernor.scale
 
     private var isDirty = false
     private var isFrameScheduled = false
@@ -101,7 +124,9 @@ class SceneRenderer(context: Context) : DefaultLifecycleObserver {
     init {
         renderer.clearOptions = renderer.clearOptions.apply {
             clear = true
-            clearColor = BACKGROUND_COLOR
+            // An sRGB swap chain encodes every value written to it, the clear colour included,
+            // so it must be given in linear light to end up as the same colour on screen.
+            clearColor = if (drawDirect) BACKGROUND_COLOR.toLinear() else BACKGROUND_COLOR
         }
 
         // A "sun": parallel rays from one direction. Shadows off: they are expensive.
@@ -123,8 +148,30 @@ class SceneRenderer(context: Context) : DefaultLifecycleObserver {
 
     /** Connects Filament to the [SurfaceView] it draws into. Call once. */
     fun attachTo(surfaceView: SurfaceView) {
+        this.surfaceView = surfaceView
         uiHelper.renderCallback = SurfaceCallback(surfaceView)
+        // A scaled-down buffer must follow the view's size whenever it changes (rotation...).
+        surfaceView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> applyRenderScale() }
         uiHelper.attachTo(surfaceView)
+    }
+
+    /**
+     * Render scale: the surface's pixel buffer is made smaller than the view, and the display
+     * hardware stretches it to full size for free. Fewer pixels to shade is the biggest saving
+     * on a weak GPU (measured: it is pixel-bound); buttons and labels are separate layers and
+     * stay sharp. At full scale nothing is set: the buffer simply follows the view.
+     */
+    private fun applyRenderScale() {
+        val view = surfaceView ?: return
+        val scale = renderScaleGovernor.scale
+        if (scale >= 1f) return
+        val bufferWidth = (view.width * scale).roundToInt()
+        val bufferHeight = (view.height * scale).roundToInt()
+        if (bufferWidth <= 0 || bufferHeight <= 0) return
+        if (bufferWidth == desiredWidth && bufferHeight == desiredHeight) return
+        desiredWidth = bufferWidth
+        desiredHeight = bufferHeight
+        uiHelper.setDesiredSize(bufferWidth, bufferHeight) // -> onResized with the new size
     }
 
     /**
@@ -138,7 +185,7 @@ class SceneRenderer(context: Context) : DefaultLifecycleObserver {
     fun addModel(glb: ByteBuffer, labelNodeNames: List<String> = emptyList()): ModelInstance {
         check(!isDestroyed) { "SceneRenderer already destroyed" }
         val asset = requireNotNull(assetLoader.createAsset(glb)) { "Not a valid .glb file" }
-        val model = ModelInstance(engine, asset, sunEntity, indirectLight, labelNodeNames)
+        val model = ModelInstance(engine, asset, sunEntity, indirectLight, labelNodeNames, drawDirect)
         models += model
         pendingLoads.addLast(model)
         if (loadingModel == null) startNextLoad()
@@ -153,7 +200,7 @@ class SceneRenderer(context: Context) : DefaultLifecycleObserver {
      */
     fun setModelBounds(model: ModelInstance, left: Int, top: Int, width: Int, height: Int) {
         if (!model.setBounds(left, top, width, height)) return
-        model.applyViewport(surfaceHeight)
+        model.applyViewport(surfaceHeight, surfaceScaleX, surfaceScaleY)
         requestRender()
     }
 
@@ -194,6 +241,17 @@ class SceneRenderer(context: Context) : DefaultLifecycleObserver {
         requestRender()
     }
 
+    /** How many frames [readFrameHistory] can return at most. */
+    val maxFrameHistorySize: Int get() = renderer.maxFrameHistorySize
+
+    /**
+     * For performance tools (the debug/profile HUD): Filament's timing of the most recent frames,
+     * newest first, including how long the GPU worked on each ([Renderer.FrameInfo.gpuFrameDuration]).
+     * Fills [into] and returns how many entries are valid.
+     */
+    fun readFrameHistory(into: Array<Renderer.FrameInfo>): Int =
+        if (isDestroyed) 0 else renderer.getFrameInfoHistory(into)
+
     /** Marks the screen as changed; it will be redrawn on the next vsync. */
     fun requestRender() {
         isDirty = true
@@ -209,6 +267,8 @@ class SceneRenderer(context: Context) : DefaultLifecycleObserver {
         isResumed = false
         isFrameScheduled = false
         choreographer.removeFrameCallback(frameCallback)
+        lastContinuousDrawNanos = 0L // the time away must not count as a late frame
+        renderScaleGovernor.onPause()
     }
 
     /** Frees every Filament object, in reverse order of creation. Safe to call twice. */
@@ -274,29 +334,57 @@ class SceneRenderer(context: Context) : DefaultLifecycleObserver {
             }
             isDirty = true // newly decoded textures must reach the screen
         }
-        if (isDirty) drawFrame(frameTimeNanos)
-        if (isDirty || loadingModel != null) scheduleFrame()
+        val drawn = isDirty && drawFrame(frameTimeNanos)
+        trackFrameRate(frameTimeNanos, drawn)
+        // After a drawn frame, look at ONE more vsync even if nothing changed: that is how
+        // "drawing back to back" is told apart from "stopped" (see trackFrameRate). Then idle.
+        if (isDirty || loadingModel != null || drawn) scheduleFrame()
     }
 
-    private fun drawFrame(frameTimeNanos: Long) {
-        val swapChain = swapChain ?: return
-        if (!uiHelper.isReadyToRender) return
+    /** @return true if a frame was drawn; false if skipped (it stays dirty and is retried). */
+    private fun drawFrame(frameTimeNanos: Long): Boolean {
+        val swapChain = swapChain ?: return false
+        if (!uiHelper.isReadyToRender) return false
         // beginFrame returns false when the GPU is still busy with earlier frames. The frame
         // is skipped, isDirty stays true, and we retry on the next vsync.
-        if (renderer.beginFrame(swapChain, frameTimeNanos)) {
-            var drawnViews = 0
-            for (i in models.indices) { // index loop: no Iterator allocated per frame
-                val model = models[i]
-                if (model.hasArea) {
-                    renderer.render(model.view)
-                    drawnViews++
-                }
+        if (!renderer.beginFrame(swapChain, frameTimeNanos)) return false
+        var drawnViews = 0
+        for (i in models.indices) { // index loop: no Iterator allocated per frame
+            val model = models[i]
+            if (model.hasArea) {
+                renderer.render(model.view)
+                drawnViews++
             }
-            if (drawnViews == 0) renderer.render(backgroundView)
-            renderer.endFrame()
-            isDirty = false
-            onFrameDrawn?.invoke() // e.g. the label overlay re-projects its labels
+        }
+        if (drawnViews == 0) renderer.render(backgroundView)
+        renderer.endFrame()
+        isDirty = false
+        onFrameDrawn?.invoke() // e.g. the label overlay re-projects its labels
+        return true
+    }
 
+    /**
+     * Feeds the adaptive render scale. Only frames drawn back to back count (the user is
+     * rotating or dragging): a frame is LATE if it came more than [LATE_FRAME_NANOS] after the
+     * previous one (below 40 fps; a skipped beginFrame shows up as a late next frame).
+     * A vsync with nothing to draw, or a model loading (texture uploads are slow on every
+     * phone), ends the run, so idle gaps and loading never count as slowness.
+     */
+    private fun trackFrameRate(frameTimeNanos: Long, drawn: Boolean) {
+        if (loadingModel != null || (!drawn && !isDirty)) {
+            lastContinuousDrawNanos = 0L
+            renderScaleGovernor.onPause()
+            return
+        }
+        if (!drawn) return // skipped while dirty: the GPU is behind, the next frame will be late
+        val previous = lastContinuousDrawNanos
+        lastContinuousDrawNanos = frameTimeNanos
+        if (previous == 0L) return
+        val late = frameTimeNanos - previous > LATE_FRAME_NANOS
+        if (renderScaleGovernor.onContinuousFrame(late)) {
+            Log.i(TAG, "GPU can't keep up: 3D resolution -> ${renderScaleGovernor.scale}")
+            lastContinuousDrawNanos = 0L // the resize frame itself is slow: start a fresh run
+            applyRenderScale()
         }
     }
 
@@ -305,7 +393,10 @@ class SceneRenderer(context: Context) : DefaultLifecycleObserver {
 
         override fun onNativeWindowChanged(surface: Surface) {
             swapChain?.let(engine::destroySwapChain)
-            swapChain = engine.createSwapChain(surface, uiHelper.swapChainFlags)
+            // sRGB: the GPU turns linear light into screen colours while writing each pixel.
+            val flags = uiHelper.swapChainFlags or
+                (if (drawDirect) SwapChainFlags.CONFIG_SRGB_COLORSPACE else 0L)
+            swapChain = engine.createSwapChain(surface, flags)
             displayHelper.attach(renderer, surfaceView.display) // matches frame pacing to the display
             requestRender()
         }
@@ -322,16 +413,32 @@ class SceneRenderer(context: Context) : DefaultLifecycleObserver {
 
         override fun onResized(width: Int, height: Int) {
             surfaceHeight = height
+            // Box rectangles come in view pixels; the buffer may be smaller (render scale).
+            surfaceScaleX = if (surfaceView.width > 0) width.toFloat() / surfaceView.width else 1f
+            surfaceScaleY = if (surfaceView.height > 0) height.toFloat() / surfaceView.height else 1f
             backgroundView.viewport = Viewport(0, 0, width, height)
             // Viewports are stored bottom-up, so they depend on the surface height.
-            for (i in models.indices) models[i].applyViewport(height)
+            for (i in models.indices) models[i].applyViewport(height, surfaceScaleX, surfaceScaleY)
             requestRender()
         }
     }
 
     private companion object {
         const val TAG = "SceneRenderer"
+        /** 25 ms = below 40 fps. At 60 Hz one missed vsync (33 ms) is late; at 90/120 Hz it isn't. */
+        const val LATE_FRAME_NANOS = 25_000_000L
+        /** Screen background, as an sRGB colour (what you see), with alpha. */
         val BACKGROUND_COLOR = doubleArrayOf(0.10, 0.11, 0.13, 1.0)
+
+        /** sRGB (screen) colour -> linear light. The standard sRGB curve; alpha is unchanged. */
+        fun DoubleArray.toLinear() = DoubleArray(size) { i ->
+            val c = this[i]
+            when {
+                i == 3 -> c
+                c <= 0.04045 -> c / 12.92
+                else -> ((c + 0.055) / 1.055).pow(2.4)
+            }
+        }
         const val SUN_INTENSITY_LUX = 100_000f
         val AMBIENT_IRRADIANCE = floatArrayOf(1f, 1f, 1f)
         const val AMBIENT_INTENSITY = 30_000f

@@ -10,6 +10,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
@@ -98,6 +99,8 @@ fun ModelSceneView(
         )
         // A normal (non-SurfaceView) View is composited ABOVE the SurfaceView's 3D image.
         AndroidView(factory = { labelOverlay }, modifier = Modifier.fillMaxSize())
+        // fps + GPU time per frame. Debug/profile builds only; nothing in release.
+        ModelPerformanceHud(sceneRenderer, Modifier.align(Alignment.TopStart))
     }
 }
 
