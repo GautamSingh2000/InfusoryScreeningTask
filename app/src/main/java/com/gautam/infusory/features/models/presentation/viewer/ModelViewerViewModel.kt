@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.math.max
 import kotlin.math.min
 
 /**
@@ -27,17 +28,24 @@ class ModelViewerViewModel(
     val state: StateFlow<ModelViewerUiState> = _state.asStateFlow()
 
     private var nextBoxId = 0L
-    private var containerWidth = 0
-    private var containerHeight = 0
+    private var area = ModelArea.Empty
 
     init {
         loadCatalog()
     }
 
-    /** The size of the area the boxes live in, in pixels. Needed to place new boxes. */
-    fun onContainerSized(width: Int, height: Int) {
-        containerWidth = width
-        containerHeight = height
+    /**
+     * The size of the area the boxes live in, in pixels, and the smallest box side allowed.
+     * Called on first layout and again after rotation, when the screen changes shape.
+     */
+    fun onContainerSized(width: Int, height: Int, minBoxSide: Float) {
+        val newArea = ModelArea(width.toFloat(), height.toFloat(), minBoxSide)
+        if (newArea == area) return
+        area = newArea
+        // After rotation a box may stick out of the new screen: pull every box back inside.
+        _state.update { current ->
+            current.copy(boxes = current.boxes.map { it.copy(bounds = it.bounds.keptInside(newArea)) })
+        }
     }
 
     fun onAddModelClick() = _state.update { it.copy(isPickerVisible = true) }
@@ -53,6 +61,14 @@ class ModelViewerViewModel(
             }
         }
     }
+
+    /** One finger dragged the box by ([dx], [dy]) pixels. */
+    fun onBoxDragged(boxId: Long, dx: Float, dy: Float) =
+        updateBounds(boxId) { it.movedBy(dx, dy, area) }
+
+    /** Two fingers pinched the box: [zoom] > 1 grows it, < 1 shrinks it. */
+    fun onBoxPinched(boxId: Long, zoom: Float) =
+        updateBounds(boxId) { it.scaledBy(zoom, area) }
 
     /** The renderer could not build a model from its data: drop the box and tell the user. */
     fun onModelFailed(boxId: Long) = _state.update { current ->
@@ -85,21 +101,34 @@ class ModelViewerViewModel(
     }
 
     /**
+     * Replaces one box's bounds. If nothing changed (e.g. dragging against the screen edge),
+     * the new state equals the old one and StateFlow emits nothing: no recomposition, no redraw.
+     */
+    private inline fun updateBounds(boxId: Long, crossinline change: (ModelBounds) -> ModelBounds) =
+        _state.update { current ->
+            current.copy(
+                boxes = current.boxes.map { box ->
+                    if (box.id == boxId) box.copy(bounds = change(box.bounds)) else box
+                },
+            )
+        }
+
+    /**
      * Where a new box appears: a square of 60% of the short screen side. The first one is
      * centred; the next ones shift diagonally (+1, -1, +2, -2 steps) so boxes do not hide
      * each other exactly.
      */
     private fun defaultBounds(index: Int): ModelBounds {
-        val shortSide = min(containerWidth, containerHeight).toFloat()
-        val size = shortSide * DEFAULT_BOX_FRACTION
+        val shortSide = min(area.width, area.height)
+        val size = max(shortSide * DEFAULT_BOX_FRACTION, area.minBoxSide)
         val step = shortSide * CASCADE_STEP_FRACTION
         val shift = CASCADE_SHIFTS[index % CASCADE_SHIFTS.size] * step
         return ModelBounds(
-            left = (containerWidth - size) / 2f + shift,
-            top = (containerHeight - size) / 2f + shift,
+            left = (area.width - size) / 2f + shift,
+            top = (area.height - size) / 2f + shift,
             width = size,
             height = size,
-        )
+        ).keptInside(area)
     }
 
     private companion object {

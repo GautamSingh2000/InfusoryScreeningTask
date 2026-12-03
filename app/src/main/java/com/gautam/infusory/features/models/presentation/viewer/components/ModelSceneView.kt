@@ -4,7 +4,7 @@ import android.util.Log
 import android.view.SurfaceView
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -23,7 +23,7 @@ private const val TAG = "ModelSceneView"
  * The 3D layer: one SurfaceView drawing every [ModelBox] into its own rectangle.
  *
  * It is a "follower": [boxes] (from the ViewModel) is the truth, and this composable only makes
- * the renderer match it: new box -> create its 3D model, moved box -> move its viewport.
+ * the renderer match it: new box -> create its 3D model, moved or resized box -> move its viewport.
  */
 @Composable
 fun ModelSceneView(
@@ -47,7 +47,10 @@ fun ModelSceneView(
         }
     }
 
-    LaunchedEffect(sceneRenderer, boxes) {
+    // SideEffect = "after every successful recomposition, push the new state into a
+    // non-Compose object". It runs synchronously on the main thread (Filament's thread) in the
+    // same frame, without starting and cancelling a coroutine on every drag event.
+    SideEffect {
         for (box in boxes) {
             val instance = instances[box.id] ?: try {
                 sceneRenderer.addModel(box.data.glb).also { instances[box.id] = it }

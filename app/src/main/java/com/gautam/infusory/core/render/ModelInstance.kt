@@ -84,12 +84,20 @@ class ModelInstance internal constructor(
         scene.addEntities(asset.entities)
     }
 
-    /** Stores the box rectangle, in Android coordinates (origin top-left), in pixels. */
-    internal fun setBounds(left: Int, top: Int, width: Int, height: Int) {
+    /**
+     * Stores the box rectangle, in Android coordinates (origin top-left), in pixels.
+     *
+     * @return false if it is the same rectangle as before, so the caller can skip the work.
+     */
+    internal fun setBounds(left: Int, top: Int, width: Int, height: Int): Boolean {
+        if (left == this.left && top == this.top && width == this.width && height == this.height) {
+            return false
+        }
         this.left = left
         this.top = top
         this.width = width
         this.height = height
+        return true
     }
 
     /**

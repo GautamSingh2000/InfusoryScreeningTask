@@ -137,9 +137,13 @@ class SceneRenderer(context: Context) : DefaultLifecycleObserver {
         return model
     }
 
-    /** Places [model] in a rectangle of the surface, in Android pixels (origin top-left). */
+    /**
+     * Places [model] in a rectangle of the surface, in Android pixels (origin top-left).
+     * Called for every box on every state change (a drag event moves only one of them), so an
+     * unchanged rectangle returns at once: no projection update, no redraw request.
+     */
     fun setModelBounds(model: ModelInstance, left: Int, top: Int, width: Int, height: Int) {
-        model.setBounds(left, top, width, height)
+        if (!model.setBounds(left, top, width, height)) return
         model.applyViewport(surfaceHeight)
         requestRender()
     }
