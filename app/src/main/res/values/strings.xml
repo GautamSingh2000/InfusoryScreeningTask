@@ -1,3 +1,12 @@
 <resources>
     <string name="app_name">Infusory Screening Task</string>
+
+    <string name="add_model">Add model</string>
+    <string name="model_picker_title">Choose a model</string>
+    <string name="model_picker_empty">No models found</string>
+
+    <string name="error_not_found">Model file not found</string>
+    <string name="error_storage">Could not read the model file</string>
+    <string name="error_invalid_data">This model file is damaged or not supported</string>
+    <string name="error_unknown">Something went wrong</string>
 </resources>

@@ -1,6 +1,7 @@
 package com.gautam.infusory.core.render
 
 import android.content.Context
+import android.util.Log
 import android.view.Choreographer
 import android.view.Surface
 import android.view.SurfaceView
@@ -11,8 +12,9 @@ import com.google.android.filament.Engine
 import com.google.android.filament.EntityManager
 import com.google.android.filament.IndirectLight
 import com.google.android.filament.LightManager
-import com.google.android.filament.Renderer
 import com.google.android.filament.SwapChain
+import com.google.android.filament.View
+import com.google.android.filament.Viewport
 import com.google.android.filament.android.DisplayHelper
 import com.google.android.filament.android.UiHelper
 import com.google.android.filament.gltfio.AssetLoader
@@ -23,7 +25,7 @@ import java.nio.ByteBuffer
 /**
  * The single owner of Filament for the whole screen:
  * - one [Engine] (the GPU connection),
- * - one [Renderer] (draws frames),
+ * - one [Renderer][com.google.android.filament.Renderer] (draws frames),
  * - one [SwapChain] (the SurfaceView's drawing buffer).
  *
  * Every [ModelInstance] draws into its own rectangle of that one surface. Moving or resizing a
@@ -53,15 +55,35 @@ class SceneRenderer(context: Context) : DefaultLifecycleObserver {
     private val sunEntity = EntityManager.get().create()
     private val indirectLight: IndirectLight
 
+    // Filament clears the screen while drawing the first View of a frame. With no model on
+    // screen there is no View, so nothing would clear it (it stays black or shows the last
+    // frame). This empty full-screen View is drawn only then, and does nothing but clear.
+    // It keeps the same settings as model views (post-processing on), so the background
+    // colour is identical whether or not models are on screen.
+    private val backgroundScene = engine.createScene()
+    private val backgroundCameraEntity = EntityManager.get().create()
+    private val backgroundView = engine.createView().apply {
+        scene = backgroundScene
+        camera = engine.createCamera(backgroundCameraEntity)
+        blendMode = View.BlendMode.TRANSLUCENT
+    }
+
+    /** Every model, in draw order: the last one is drawn last, i.e. on top. */
     private val models = ArrayList<ModelInstance>()
+
+    /**
+     * Models wait here for their turn to load. Only one model streams its resources at a time:
+     * decoding several models' textures at once would make a low-end phone stutter.
+     */
+    private val pendingLoads = ArrayDeque<ModelInstance>()
+    private var loadingModel: ModelInstance? = null
+
     private var swapChain: SwapChain? = null
-    private var surfaceWidth = 0
     private var surfaceHeight = 0
 
     private var isDirty = false
     private var isFrameScheduled = false
     private var isResumed = false
-    private var isLoadingResources = false
     private var isDestroyed = false
 
     private val frameCallback = Choreographer.FrameCallback { frameTimeNanos ->
@@ -99,24 +121,27 @@ class SceneRenderer(context: Context) : DefaultLifecycleObserver {
     }
 
     /**
-     * Creates a model from the bytes of a .glb file and shows it. Textures decode in the
-     * background and appear over the next frames.
+     * Creates a model from the bytes of a .glb file. It appears once [setModelBounds] gives it
+     * a rectangle and its turn in the load queue comes; textures stream in over the next frames.
      *
      * @throws IllegalArgumentException if the bytes are not a valid glTF binary.
      */
     fun addModel(glb: ByteBuffer): ModelInstance {
         check(!isDestroyed) { "SceneRenderer already destroyed" }
         val asset = requireNotNull(assetLoader.createAsset(glb)) { "Not a valid .glb file" }
-        resourceLoader.asyncBeginLoad(asset)
-        // The resource loader has taken what it needs; free the parsed glTF data to save RAM.
-        asset.releaseSourceData()
-
         val model = ModelInstance(engine, asset, sunEntity, indirectLight)
-        model.setViewport(0, 0, surfaceWidth, surfaceHeight)
         models += model
-        isLoadingResources = true
+        pendingLoads.addLast(model)
+        if (loadingModel == null) startNextLoad()
         requestRender()
         return model
+    }
+
+    /** Places [model] in a rectangle of the surface, in Android pixels (origin top-left). */
+    fun setModelBounds(model: ModelInstance, left: Int, top: Int, width: Int, height: Int) {
+        model.setBounds(left, top, width, height)
+        model.applyViewport(surfaceHeight)
+        requestRender()
     }
 
     /** Marks the screen as changed; it will be redrawn on the next vsync. */
@@ -143,7 +168,9 @@ class SceneRenderer(context: Context) : DefaultLifecycleObserver {
         choreographer.removeFrameCallback(frameCallback)
 
         // Destroying an asset while its textures are still decoding would crash: stop first.
-        if (isLoadingResources) resourceLoader.asyncCancelLoad()
+        if (loadingModel != null) resourceLoader.asyncCancelLoad()
+        loadingModel = null
+        pendingLoads.clear()
         uiHelper.detach() // triggers onDetachedFromSurface -> destroys the swap chain
 
         models.forEach { it.destroy(assetLoader) }
@@ -154,11 +181,31 @@ class SceneRenderer(context: Context) : DefaultLifecycleObserver {
         materialProvider.destroyMaterials()
         materialProvider.destroy()
 
+        engine.destroyView(backgroundView)
+        engine.destroyScene(backgroundScene)
+        engine.destroyCameraComponent(backgroundCameraEntity)
+        EntityManager.get().destroy(backgroundCameraEntity)
+
         engine.destroyIndirectLight(indirectLight)
         engine.destroyEntity(sunEntity)
         EntityManager.get().destroy(sunEntity)
         engine.destroyRenderer(renderer)
         engine.destroy()
+    }
+
+    /**
+     * Starts streaming the next queued model: uploads its geometry now, decodes its textures
+     * over the following frames (see [onFrame]).
+     */
+    private fun startNextLoad() {
+        val next = pendingLoads.removeFirstOrNull() ?: return
+        if (!resourceLoader.asyncBeginLoad(next.asset)) {
+            Log.w(TAG, "asyncBeginLoad failed; the model may render without some resources")
+        }
+        // The resource loader has taken what it needs; free the parsed glTF data to save RAM.
+        next.asset.releaseSourceData()
+        next.showInScene()
+        loadingModel = next
     }
 
     private fun scheduleFrame() {
@@ -168,13 +215,16 @@ class SceneRenderer(context: Context) : DefaultLifecycleObserver {
     }
 
     private fun onFrame(frameTimeNanos: Long) {
-        if (isLoadingResources) {
+        if (loadingModel != null) {
             resourceLoader.asyncUpdateLoad()
-            if (resourceLoader.asyncGetLoadProgress() >= 1f) isLoadingResources = false
+            if (resourceLoader.asyncGetLoadProgress() >= 1f) {
+                loadingModel = null
+                startNextLoad()
+            }
             isDirty = true // newly decoded textures must reach the screen
         }
         if (isDirty) drawFrame(frameTimeNanos)
-        if (isDirty || isLoadingResources) scheduleFrame()
+        if (isDirty || loadingModel != null) scheduleFrame()
     }
 
     private fun drawFrame(frameTimeNanos: Long) {
@@ -183,7 +233,15 @@ class SceneRenderer(context: Context) : DefaultLifecycleObserver {
         // beginFrame returns false when the GPU is still busy with earlier frames. The frame
         // is skipped, isDirty stays true, and we retry on the next vsync.
         if (renderer.beginFrame(swapChain, frameTimeNanos)) {
-            for (i in models.indices) renderer.render(models[i].view) // index loop: no Iterator per frame
+            var drawnViews = 0
+            for (i in models.indices) { // index loop: no Iterator allocated per frame
+                val model = models[i]
+                if (model.hasArea) {
+                    renderer.render(model.view)
+                    drawnViews++
+                }
+            }
+            if (drawnViews == 0) renderer.render(backgroundView)
             renderer.endFrame()
             isDirty = false
         }
@@ -210,15 +268,16 @@ class SceneRenderer(context: Context) : DefaultLifecycleObserver {
         }
 
         override fun onResized(width: Int, height: Int) {
-            surfaceWidth = width
             surfaceHeight = height
-            // Step 1: every model fills the whole surface. Step 3 gives each one its own box.
-            for (i in models.indices) models[i].setViewport(0, 0, width, height)
+            backgroundView.viewport = Viewport(0, 0, width, height)
+            // Viewports are stored bottom-up, so they depend on the surface height.
+            for (i in models.indices) models[i].applyViewport(height)
             requestRender()
         }
     }
 
     private companion object {
+        const val TAG = "SceneRenderer"
         val BACKGROUND_COLOR = doubleArrayOf(0.10, 0.11, 0.13, 1.0)
         const val SUN_INTENSITY_LUX = 100_000f
         val AMBIENT_IRRADIANCE = floatArrayOf(1f, 1f, 1f)

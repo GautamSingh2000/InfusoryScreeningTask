@@ -27,7 +27,7 @@ import kotlin.math.sqrt
 @MainThread
 class ModelInstance internal constructor(
     private val engine: Engine,
-    private val asset: FilamentAsset,
+    internal val asset: FilamentAsset,
     sunEntity: Int,
     indirectLight: IndirectLight,
 ) {
@@ -39,10 +39,24 @@ class ModelInstance internal constructor(
     /** Radius of a sphere that fully contains the model after [fitIntoUnitCube]. */
     private val boundingRadius: Float
 
+    // The box rectangle in Android coordinates (origin top-left), in pixels.
+    private var left = 0
+    private var top = 0
+    private var width = 0
+    private var height = 0
+
+    // Reused on every move: dragging updates the viewport ~60 times a second, and a new
+    // object each time would feed the garbage collector.
+    private val viewport = Viewport(0, 0, 0, 0)
+
+    /** True once the box has a real size; until then there is nothing to draw. */
+    internal val hasArea: Boolean get() = width > 0 && height > 0
+
     init {
         scene.indirectLight = indirectLight
         scene.addEntity(sunEntity)
-        scene.addEntities(asset.entities)
+        // The model's own entities are added later, by showInScene(), once its geometry is
+        // uploaded. Drawing them earlier could show uninitialised buffers.
 
         boundingRadius = fitIntoUnitCube()
 
@@ -60,19 +74,41 @@ class ModelInstance internal constructor(
         view.camera = camera
         // Shadows are the most expensive default; SSAO, bloom, MSAA and SSR are off by default.
         view.isShadowingEnabled = false
+        // Pixels where the model isn't are left see-through, so a box shows the background
+        // (and any box behind it) instead of a solid rectangle.
+        view.blendMode = View.BlendMode.TRANSLUCENT
+    }
+
+    /** Adds the model's meshes to its scene. Called once its geometry is on the GPU. */
+    internal fun showInScene() {
+        scene.addEntities(asset.entities)
+    }
+
+    /** Stores the box rectangle, in Android coordinates (origin top-left), in pixels. */
+    internal fun setBounds(left: Int, top: Int, width: Int, height: Int) {
+        this.left = left
+        this.top = top
+        this.width = width
+        this.height = height
     }
 
     /**
-     * Sets the screen rectangle this model is drawn into, in Filament's coordinates
-     * (origin at the BOTTOM-left of the surface, not top-left like Android views).
+     * Turns the stored box rectangle into Filament's viewport.
+     *
+     * Filament's origin is the BOTTOM-left of the surface, Android's is the top-left, so the
+     * vertical position is flipped: bottom = surfaceHeight - (top + height).
      */
-    fun setViewport(left: Int, bottom: Int, width: Int, height: Int) {
-        if (width <= 0 || height <= 0) return
-        view.viewport = Viewport(left, bottom, width, height)
+    internal fun applyViewport(surfaceHeight: Int) {
+        if (!hasArea || surfaceHeight <= 0) return
+        viewport.left = left
+        viewport.bottom = surfaceHeight - (top + height)
+        viewport.width = width
+        viewport.height = height
+        view.viewport = viewport
 
         // Apply the field of view to the narrower side, so the model always fits whether
-        // the rectangle is wide or tall. The projection follows the rectangle's shape, which
-        // is what makes the model scale with its box later.
+        // the box is wide or tall. The projection follows the box's shape, which is what
+        // makes the model scale with its box.
         val aspect = width.toDouble() / height
         val fovAxis = if (aspect >= 1.0) Camera.Fov.VERTICAL else Camera.Fov.HORIZONTAL
         camera.setProjection(FOV_DEGREES, aspect, NEAR_PLANE, FAR_PLANE, fovAxis)

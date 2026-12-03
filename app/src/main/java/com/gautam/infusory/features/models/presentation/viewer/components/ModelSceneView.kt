@@ -1,0 +1,74 @@
+package com.gautam.infusory.features.models.presentation.viewer.components
+
+import android.util.Log
+import android.view.SurfaceView
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.gautam.infusory.core.render.ModelInstance
+import com.gautam.infusory.core.render.SceneRenderer
+import com.gautam.infusory.features.models.presentation.viewer.ModelBox
+import kotlin.math.roundToInt
+
+private const val TAG = "ModelSceneView"
+
+/**
+ * The 3D layer: one SurfaceView drawing every [ModelBox] into its own rectangle.
+ *
+ * It is a "follower": [boxes] (from the ViewModel) is the truth, and this composable only makes
+ * the renderer match it: new box -> create its 3D model, moved box -> move its viewport.
+ */
+@Composable
+fun ModelSceneView(
+    boxes: List<ModelBox>,
+    onModelFailed: (boxId: Long) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val sceneRenderer = remember { SceneRenderer(context.applicationContext) }
+    // box id -> its 3D model. Lives exactly as long as the renderer that owns the models.
+    val instances = remember(sceneRenderer) { HashMap<Long, ModelInstance>() }
+    val currentOnModelFailed by rememberUpdatedState(onModelFailed)
+
+    // Pause/resume follow the lifecycle; leaving the screen frees every GPU resource.
+    DisposableEffect(lifecycle, sceneRenderer) {
+        lifecycle.addObserver(sceneRenderer)
+        onDispose {
+            lifecycle.removeObserver(sceneRenderer)
+            sceneRenderer.destroy()
+        }
+    }
+
+    LaunchedEffect(sceneRenderer, boxes) {
+        for (box in boxes) {
+            val instance = instances[box.id] ?: try {
+                sceneRenderer.addModel(box.data.glb).also { instances[box.id] = it }
+            } catch (e: IllegalArgumentException) {
+                Log.e(TAG, "Could not build model ${box.entry.id}", e)
+                currentOnModelFailed(box.id)
+                continue
+            }
+            val bounds = box.bounds
+            sceneRenderer.setModelBounds(
+                model = instance,
+                left = bounds.left.roundToInt(),
+                top = bounds.top.roundToInt(),
+                width = bounds.width.roundToInt(),
+                height = bounds.height.roundToInt(),
+            )
+        }
+    }
+
+    AndroidView(
+        factory = { SurfaceView(it).also(sceneRenderer::attachTo) },
+        modifier = modifier,
+    )
+}

@@ -106,3 +106,26 @@ WHAT WE DID, STEP BY STEP
 
    MainActivity.kt
    The ONLY Activity. It just shows ViewerScreen.
+
+STEP 2 - "ADD MODEL" BUTTON + LIST OF THE 5 MODELS
+==================================================
+
+WHAT YOU SEE WHEN YOU OPEN THE APP
+----------------------------------
+- An empty dark screen with an "Add model" button (bottom-right).
+- Tap it -> a sheet slides up from the bottom: "Choose a model" with
+  Bulb, Fiagena, Lungs, Microscope, Solarsystem.
+- Tap a name -> the sheet slides away and that model appears.
+- Tap again and pick another -> a second model appears, slightly shifted.
+  You can add all 5 (or the same one twice). They overlap; where one box is
+  empty you see the model behind it.
+- No moving or resizing yet. That is Step 3.
+
+Tested on the phone (vivo V2059): list shows all 5, adding works, all 5
+models on screen at once, no crash.
+
+
+THE BIG IDEA IN ONE SENTENCE
+----------------------------
+The ViewModel keeps a LIST of the models on screen (the "state"); the 3D
+layer simply makes Filament match that list.
