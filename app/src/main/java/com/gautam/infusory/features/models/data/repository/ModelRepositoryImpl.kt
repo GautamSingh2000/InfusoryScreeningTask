@@ -4,13 +4,13 @@ import android.content.res.AssetManager
 import com.gautam.infusory.core.model.DomainError
 import com.gautam.infusory.core.model.Outcome
 import com.gautam.infusory.core.util.mapAsset
+import com.gautam.infusory.features.models.data.local.GlbLabelParser
 import com.gautam.infusory.features.models.domain.model.ModelData
 import com.gautam.infusory.features.models.domain.model.ModelEntry
 import com.gautam.infusory.features.models.domain.repository.ModelRepository
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import java.io.IOException
-import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -27,7 +27,8 @@ class ModelRepositoryImpl(
     private val ioDispatcher: CoroutineDispatcher,
 ) : ModelRepository {
 
-    private val glbCache = ConcurrentHashMap<String, ByteBuffer>()
+    /** Per file: the mapped bytes AND the parsed labels, so neither is redone on a re-add. */
+    private val cache = ConcurrentHashMap<String, ModelData>()
 
     override suspend fun models(): Outcome<List<ModelEntry>> = withContext(ioDispatcher) {
         try {
@@ -49,11 +50,19 @@ class ModelRepositoryImpl(
 
     override suspend fun modelData(entry: ModelEntry): Outcome<ModelData> = withContext(ioDispatcher) {
         try {
-            val mapped = glbCache.getOrPut(entry.assetPath) { assets.mapAsset(entry.assetPath) }
+            val cached = cache.getOrPut(entry.assetPath) {
+                val mapped = assets.mapAsset(entry.assetPath)
+                // Parsed once per file, here on the IO thread: the JSON of the microscope
+                // alone is ~110 KB, not something to parse on the main thread.
+                ModelData(mapped, GlbLabelParser.parse(mapped))
+            }
             // duplicate(): same bytes, independent read position, so two users of the
-            // cached buffer can never disturb each other.
-            Outcome.Success(ModelData(mapped.duplicate()))
+            // cached buffer can never disturb each other. Labels are immutable: shared as is.
+            Outcome.Success(ModelData(cached.glb.duplicate(), cached.labels))
         } catch (e: IOException) {
+            Outcome.Failure(DomainError.from(e, TAG))
+        } catch (e: IllegalArgumentException) {
+            // Not a valid .glb (bad header or broken JSON): Filament could not load it either.
             Outcome.Failure(DomainError.from(e, TAG))
         }
     }

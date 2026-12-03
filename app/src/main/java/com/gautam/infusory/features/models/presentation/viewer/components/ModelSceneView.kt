@@ -2,6 +2,8 @@ package com.gautam.infusory.features.models.presentation.viewer.components
 
 import android.util.Log
 import android.view.SurfaceView
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
@@ -20,11 +22,13 @@ import kotlin.math.roundToInt
 private const val TAG = "ModelSceneView"
 
 /**
- * The 3D layer: one SurfaceView drawing every [ModelBox] into its own rectangle.
+ * The 3D layer: one SurfaceView drawing every [ModelBox] into its own rectangle, with one
+ * label overlay on top of it.
  *
  * It is a "follower": [boxes] (from the ViewModel) is the truth, and this composable only makes
  * the renderer match it: new box -> create its 3D model, moved or resized box -> move its
- * viewport, rotated/zoomed -> move its camera, closed box -> free its model.
+ * viewport, rotated/zoomed -> move its camera, closed box -> free its model, labels on/off ->
+ * tell the overlay.
  */
 @Composable
 fun ModelSceneView(
@@ -35,6 +39,7 @@ fun ModelSceneView(
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val sceneRenderer = remember { SceneRenderer(context.applicationContext) }
+    val labelOverlay = remember { ModelLabelOverlayView(context) }
     // box id -> its 3D model. Lives exactly as long as the renderer that owns the models.
     val instances = remember(sceneRenderer) { HashMap<Long, ModelInstance>() }
     val currentOnModelFailed by rememberUpdatedState(onModelFailed)
@@ -42,6 +47,8 @@ fun ModelSceneView(
     // Pause/resume follow the lifecycle; leaving the screen frees every GPU resource.
     DisposableEffect(lifecycle, sceneRenderer) {
         lifecycle.addObserver(sceneRenderer)
+        // Every drawn 3D frame (textures arriving, surface resized...) re-projects the labels.
+        sceneRenderer.onFrameDrawn = labelOverlay::onSceneFrameDrawn
         onDispose {
             lifecycle.removeObserver(sceneRenderer)
             sceneRenderer.destroy()
@@ -53,36 +60,45 @@ fun ModelSceneView(
     // same frame, without starting and cancelling a coroutine on every drag event.
     SideEffect {
         var drawPosition = 0 // counts only boxes that really have a 3D model
+        labelOverlay.beginUpdate()
         for (box in boxes) {
             val instance = instances[box.id] ?: try {
-                sceneRenderer.addModel(box.data.glb).also { instances[box.id] = it }
+                val nodeNames = box.data.labels.map { it.nodeName } // once per model, not per frame
+                sceneRenderer.addModel(box.data.glb, nodeNames).also { instances[box.id] = it }
             } catch (e: IllegalArgumentException) {
                 Log.e(TAG, "Could not build model ${box.entry.id}", e)
                 currentOnModelFailed(box.id)
                 continue
             }
-            val bounds = box.bounds
-            sceneRenderer.setModelBounds(
-                model = instance,
-                left = bounds.left.roundToInt(),
-                top = bounds.top.roundToInt(),
-                width = bounds.width.roundToInt(),
-                height = bounds.height.roundToInt(),
-            )
+            val left = box.bounds.left.roundToInt()
+            val top = box.bounds.top.roundToInt()
+            val width = box.bounds.width.roundToInt()
+            val height = box.bounds.height.roundToInt()
+            sceneRenderer.setModelBounds(instance, left, top, width, height)
             val orbit = box.orbit
             sceneRenderer.setModelOrbit(instance, orbit.yawDegrees, orbit.pitchDegrees, orbit.zoom)
             // The list order is the z-order (last = on top); the 3D draw order follows it.
             sceneRenderer.setDrawPosition(instance, drawPosition++)
+            // Same rectangle and order for the labels; boxes without labels shown still count,
+            // because they cover the labels of the boxes behind them.
+            labelOverlay.addBox(instance, box.data.labels, box.areLabelsVisible, left, top, width, height)
         }
         // drawPosition = how many boxes have a 3D model. More models than that means a box was
         // closed: free its model. (Checked by count first, so a drag event does no extra work.)
         if (instances.size > drawPosition) removeClosedModels(boxes, instances, sceneRenderer)
+        // Last: the overlay now only refers to live models; it redraws in this same UI frame,
+        // so the labels move together with the box outlines.
+        labelOverlay.endUpdate()
     }
 
-    AndroidView(
-        factory = { SurfaceView(it).also(sceneRenderer::attachTo) },
-        modifier = modifier,
-    )
+    Box(modifier) {
+        AndroidView(
+            factory = { SurfaceView(it).also(sceneRenderer::attachTo) },
+            modifier = Modifier.fillMaxSize(),
+        )
+        // A normal (non-SurfaceView) View is composited ABOVE the SurfaceView's 3D image.
+        AndroidView(factory = { labelOverlay }, modifier = Modifier.fillMaxSize())
+    }
 }
 
 /** Frees the 3D model of every box that is no longer in [boxes] (i.e. was closed). */

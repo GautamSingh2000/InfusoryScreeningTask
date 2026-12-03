@@ -78,6 +78,13 @@ class SceneRenderer(context: Context) : DefaultLifecycleObserver {
     private val pendingLoads = ArrayDeque<ModelInstance>()
     private var loadingModel: ModelInstance? = null
 
+    /**
+     * Called on the main thread after every drawn 3D frame. Things drawn on top of the 3D
+     * (the part labels) use it to follow the picture, e.g. while textures stream in or the
+     * surface is resized, even when no UI state changed.
+     */
+    var onFrameDrawn: (() -> Unit)? = null
+
     private var swapChain: SwapChain? = null
     private var surfaceHeight = 0
 
@@ -124,12 +131,14 @@ class SceneRenderer(context: Context) : DefaultLifecycleObserver {
      * Creates a model from the bytes of a .glb file. It appears once [setModelBounds] gives it
      * a rectangle and its turn in the load queue comes; textures stream in over the next frames.
      *
+     * @param labelNodeNames the glTF nodes that carry part labels; their screen positions come
+     * from [ModelInstance.projectLabels], in the same order.
      * @throws IllegalArgumentException if the bytes are not a valid glTF binary.
      */
-    fun addModel(glb: ByteBuffer): ModelInstance {
+    fun addModel(glb: ByteBuffer, labelNodeNames: List<String> = emptyList()): ModelInstance {
         check(!isDestroyed) { "SceneRenderer already destroyed" }
         val asset = requireNotNull(assetLoader.createAsset(glb)) { "Not a valid .glb file" }
-        val model = ModelInstance(engine, asset, sunEntity, indirectLight)
+        val model = ModelInstance(engine, asset, sunEntity, indirectLight, labelNodeNames)
         models += model
         pendingLoads.addLast(model)
         if (loadingModel == null) startNextLoad()
@@ -207,6 +216,7 @@ class SceneRenderer(context: Context) : DefaultLifecycleObserver {
         if (isDestroyed) return
         isDestroyed = true
         choreographer.removeFrameCallback(frameCallback)
+        onFrameDrawn = null // drop the listener (a View) so it can't outlive the screen
 
         // Destroying an asset while its textures are still decoding would crash: stop first.
         if (loadingModel != null) resourceLoader.asyncCancelLoad()
@@ -285,6 +295,8 @@ class SceneRenderer(context: Context) : DefaultLifecycleObserver {
             if (drawnViews == 0) renderer.render(backgroundView)
             renderer.endFrame()
             isDirty = false
+            onFrameDrawn?.invoke() // e.g. the label overlay re-projects its labels
+
         }
     }
 

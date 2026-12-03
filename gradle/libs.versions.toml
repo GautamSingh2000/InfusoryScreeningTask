@@ -10,6 +10,7 @@ kotlin = "2.4.21"
 composeBom = "2026.02.01"
 filament = "1.81.0"
 koin = "4.2.2"
+kotlinxSerialization = "1.9.0"
 
 [libraries]
 kotlin-gradle-plugin = { group = "org.jetbrains.kotlin", name = "kotlin-gradle-plugin", version.ref = "kotlin" }
@@ -33,6 +34,7 @@ filament-gltfio-android = { group = "com.google.android.filament", name = "gltfi
 koin-bom = { group = "io.insert-koin", name = "koin-bom", version.ref = "koin" }
 koin-android = { group = "io.insert-koin", name = "koin-android" }
 koin-androidx-compose = { group = "io.insert-koin", name = "koin-androidx-compose" }
+kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "kotlinxSerialization" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
