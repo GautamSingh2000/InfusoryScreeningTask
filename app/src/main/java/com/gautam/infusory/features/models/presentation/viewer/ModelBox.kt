@@ -4,17 +4,66 @@ import com.gautam.infusory.features.models.domain.model.ModelData
 import com.gautam.infusory.features.models.domain.model.ModelEntry
 import kotlin.math.min
 
+/** What one finger / two fingers do on a box. */
+enum class ModelBoxMode {
+    /** 1 finger moves the box, pinch resizes the box. */
+    Normal,
+
+    /** 1 finger rotates the model, pinch zooms the 3D content. The box itself stays put. */
+    Interaction,
+}
+
 /**
  * One model on screen, inside its box.
  *
  * @property id unique per box, so the same model can be added twice and still be told apart.
+ * @property orbit the camera angle and zoom, changed in [ModelBoxMode.Interaction]. Kept when
+ * going back to normal mode, so the model stays turned the way the user left it.
+ * @property areLabelsVisible part labels on/off (hidden by default; drawn in Step 6).
  */
 data class ModelBox(
     val id: Long,
     val entry: ModelEntry,
     val data: ModelData,
     val bounds: ModelBounds,
-)
+    val mode: ModelBoxMode = ModelBoxMode.Normal,
+    val orbit: ModelOrbit = ModelOrbit(),
+    val areLabelsVisible: Boolean = false,
+) {
+
+    /**
+     * A one-finger drag of ([dx], [dy]) pixels, in the [mode] the gesture STARTED in.
+     *
+     * This and [pinched] are the only place that decides what a gesture does, so the two modes
+     * cannot mix: normal mode only ever touches [bounds], interaction mode only ever [orbit].
+     */
+    fun dragged(mode: ModelBoxMode, dx: Float, dy: Float, area: ModelArea): ModelBox = when (mode) {
+        ModelBoxMode.Normal -> copy(bounds = bounds.movedBy(dx, dy, area))
+        ModelBoxMode.Interaction -> {
+            // Dragging across the whole box width turns the model half a turn, whatever the
+            // box size: the rotation feels the same in a small box and in a big one.
+            val degreesPerPixel = if (bounds.width > 0f) DEGREES_PER_BOX_WIDTH / bounds.width else 0f
+            copy(
+                orbit = orbit.rotatedBy(
+                    // Finger right -> model turns right -> camera goes round to its left.
+                    yawDelta = -dx * degreesPerPixel,
+                    // Finger down -> model tips towards you -> camera goes up.
+                    pitchDelta = dy * degreesPerPixel,
+                ),
+            )
+        }
+    }
+
+    /** A two-finger pinch by [zoom], in the [mode] the gesture STARTED in. See [dragged]. */
+    fun pinched(mode: ModelBoxMode, zoom: Float, area: ModelArea): ModelBox = when (mode) {
+        ModelBoxMode.Normal -> copy(bounds = bounds.scaledBy(zoom, area))
+        ModelBoxMode.Interaction -> copy(orbit = orbit.zoomedBy(zoom))
+    }
+
+    private companion object {
+        const val DEGREES_PER_BOX_WIDTH = 180f
+    }
+}
 
 /**
  * This list with box [boxId] moved to the end, i.e. on top (the list order is the z-order).

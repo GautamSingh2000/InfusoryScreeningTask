@@ -9,6 +9,7 @@ import com.google.android.filament.View
 import com.google.android.filament.Viewport
 import com.google.android.filament.gltfio.AssetLoader
 import com.google.android.filament.gltfio.FilamentAsset
+import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -39,6 +40,14 @@ class ModelInstance internal constructor(
     /** Radius of a sphere that fully contains the model after [fitIntoUnitCube]. */
     private val boundingRadius: Float
 
+    /** Camera distance at zoom 1: the whole model just fits. */
+    private val fitDistance: Double
+
+    // The camera's place on an invisible ball around the model (see setOrbit).
+    private var yawDegrees = 0f
+    private var pitchDegrees = 0f
+    private var zoom = 1f
+
     // The box rectangle in Android coordinates (origin top-left), in pixels.
     private var left = 0
     private var top = 0
@@ -59,16 +68,13 @@ class ModelInstance internal constructor(
         // uploaded. Drawing them earlier could show uninitialised buffers.
 
         boundingRadius = fitIntoUnitCube()
+        // Far enough that the whole bounding sphere fits the field of view.
+        fitDistance = boundingRadius / sin(Math.toRadians(FOV_DEGREES / 2))
 
         // Physically based camera settings; together with the light intensities in
         // SceneRenderer they decide how bright the image is.
         camera.setExposure(APERTURE, SHUTTER_SPEED, ISO)
-        val distance = boundingRadius / sin(Math.toRadians(FOV_DEGREES / 2)).toFloat()
-        camera.lookAt(
-            0.0, 0.0, distance.toDouble(), // eye: in front of the model
-            0.0, 0.0, 0.0,                 // target: model centre
-            0.0, 1.0, 0.0,                 // up direction
-        )
+        applyOrbit()
 
         view.scene = scene
         view.camera = camera
@@ -82,6 +88,44 @@ class ModelInstance internal constructor(
     /** Adds the model's meshes to its scene. Called once its geometry is on the GPU. */
     internal fun showInScene() {
         scene.addEntities(asset.entities)
+    }
+
+    /**
+     * Moves the camera on an invisible ball around the model (the model itself never moves):
+     * [yawDegrees] = around left/right, [pitchDegrees] = up/down, [zoom] = how much closer than
+     * the "whole model fits" distance.
+     *
+     * @return false if nothing changed, so the caller can skip the redraw.
+     */
+    internal fun setOrbit(yawDegrees: Float, pitchDegrees: Float, zoom: Float): Boolean {
+        if (yawDegrees == this.yawDegrees && pitchDegrees == this.pitchDegrees && zoom == this.zoom) {
+            return false
+        }
+        this.yawDegrees = yawDegrees
+        this.pitchDegrees = pitchDegrees
+        this.zoom = zoom
+        applyOrbit()
+        return true
+    }
+
+    /**
+     * Turns the orbit angles into a camera position ("spherical to x, y, z"):
+     *   x = d * cos(pitch) * sin(yaw)   (left/right)
+     *   y = d * sin(pitch)              (up/down)
+     *   z = d * cos(pitch) * cos(yaw)   (towards the viewer)
+     * At yaw 0, pitch 0 this is (0, 0, d): straight in front, as in Step 1.
+     * The camera always looks at the model's centre (the origin, see fitIntoUnitCube).
+     */
+    private fun applyOrbit() {
+        val distance = fitDistance / zoom
+        val yaw = Math.toRadians(yawDegrees.toDouble())
+        val pitch = Math.toRadians(pitchDegrees.toDouble())
+        val horizontal = distance * cos(pitch)
+        camera.lookAt(
+            horizontal * sin(yaw), distance * sin(pitch), horizontal * cos(yaw), // eye
+            0.0, 0.0, 0.0, // target: model centre
+            0.0, 1.0, 0.0, // up direction
+        )
     }
 
     /**

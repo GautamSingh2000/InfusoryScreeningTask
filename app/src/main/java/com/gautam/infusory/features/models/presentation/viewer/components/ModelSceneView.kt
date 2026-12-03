@@ -23,7 +23,8 @@ private const val TAG = "ModelSceneView"
  * The 3D layer: one SurfaceView drawing every [ModelBox] into its own rectangle.
  *
  * It is a "follower": [boxes] (from the ViewModel) is the truth, and this composable only makes
- * the renderer match it: new box -> create its 3D model, moved or resized box -> move its viewport.
+ * the renderer match it: new box -> create its 3D model, moved or resized box -> move its
+ * viewport, rotated/zoomed -> move its camera, closed box -> free its model.
  */
 @Composable
 fun ModelSceneView(
@@ -68,13 +69,34 @@ fun ModelSceneView(
                 width = bounds.width.roundToInt(),
                 height = bounds.height.roundToInt(),
             )
+            val orbit = box.orbit
+            sceneRenderer.setModelOrbit(instance, orbit.yawDegrees, orbit.pitchDegrees, orbit.zoom)
             // The list order is the z-order (last = on top); the 3D draw order follows it.
             sceneRenderer.setDrawPosition(instance, drawPosition++)
         }
+        // drawPosition = how many boxes have a 3D model. More models than that means a box was
+        // closed: free its model. (Checked by count first, so a drag event does no extra work.)
+        if (instances.size > drawPosition) removeClosedModels(boxes, instances, sceneRenderer)
     }
 
     AndroidView(
         factory = { SurfaceView(it).also(sceneRenderer::attachTo) },
         modifier = modifier,
     )
+}
+
+/** Frees the 3D model of every box that is no longer in [boxes] (i.e. was closed). */
+private fun removeClosedModels(
+    boxes: List<ModelBox>,
+    instances: MutableMap<Long, ModelInstance>,
+    sceneRenderer: SceneRenderer,
+) {
+    val iterator = instances.entries.iterator()
+    while (iterator.hasNext()) {
+        val (boxId, instance) = iterator.next()
+        if (boxes.none { it.id == boxId }) {
+            sceneRenderer.removeModel(instance) // frees GPU + native memory
+            iterator.remove() // drops our last reference: nothing left to leak
+        }
+    }
 }

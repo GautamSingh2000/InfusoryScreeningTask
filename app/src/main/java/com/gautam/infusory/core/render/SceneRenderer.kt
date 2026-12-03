@@ -148,6 +148,31 @@ class SceneRenderer(context: Context) : DefaultLifecycleObserver {
         requestRender()
     }
 
+    /** Sets where [model]'s camera looks from (see [ModelInstance.setOrbit]). Cheap if unchanged. */
+    fun setModelOrbit(model: ModelInstance, yawDegrees: Float, pitchDegrees: Float, zoom: Float) {
+        if (model.setOrbit(yawDegrees, pitchDegrees, zoom)) requestRender()
+    }
+
+    /**
+     * Removes [model] from the screen and frees EVERYTHING it owns: meshes, textures and
+     * materials (the asset), its View, Scene, Camera and camera entity. [model] must not be
+     * used afterwards. Safe to call twice.
+     */
+    fun removeModel(model: ModelInstance) {
+        if (isDestroyed || !models.remove(model)) return
+        if (model === loadingModel) {
+            // Its textures may still be decoding on worker threads, writing into this asset.
+            // Destroying it under their feet would crash: cancel that work first.
+            resourceLoader.asyncCancelLoad()
+            loadingModel = null
+        } else {
+            pendingLoads.remove(model) // never started loading: just forget it
+        }
+        model.destroy(assetLoader)
+        if (loadingModel == null) startNextLoad() // the queue moves on to the next model
+        requestRender() // the box's pixels must disappear
+    }
+
     /**
      * Puts [model] at draw [position]: 0 is drawn first (bottom), the last one is drawn last
      * (on top). Each View is blended over the ones before it, so draw order IS z-order.

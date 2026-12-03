@@ -30,8 +30,11 @@ import com.gautam.infusory.features.models.presentation.viewer.components.ModelP
 import com.gautam.infusory.features.models.presentation.viewer.components.ModelSceneView
 import org.koin.compose.viewmodel.koinViewModel
 
-/** Smallest a box can be pinched to: still easy to touch, with room for its buttons (Step 5). */
-private val MinBoxSide = 144.dp
+/**
+ * Smallest a box can be pinched to: room for its 3 buttons (3 x 48dp touch targets + padding),
+ * so they stay usable at every size.
+ */
+private val MinBoxSide = 160.dp
 
 @Composable
 fun ModelViewerScreen(viewModel: ModelViewerViewModel = koinViewModel()) {
@@ -45,6 +48,9 @@ fun ModelViewerScreen(viewModel: ModelViewerViewModel = koinViewModel()) {
         onBoxTouched = viewModel::onBoxTouched,
         onBoxDragged = viewModel::onBoxDragged,
         onBoxPinched = viewModel::onBoxPinched,
+        onBoxModeToggled = viewModel::onBoxModeToggled,
+        onBoxLabelsToggled = viewModel::onBoxLabelsToggled,
+        onBoxClosed = viewModel::onBoxClosed,
         onModelFailed = viewModel::onModelFailed,
         onErrorShown = viewModel::onErrorShown,
     )
@@ -59,8 +65,11 @@ private fun ModelViewerContent(
     onModelPicked: (ModelEntry) -> Unit,
     onPickerDismissed: () -> Unit,
     onBoxTouched: (boxId: Long) -> Unit,
-    onBoxDragged: (boxId: Long, dx: Float, dy: Float) -> Unit,
-    onBoxPinched: (boxId: Long, zoom: Float) -> Unit,
+    onBoxDragged: (boxId: Long, mode: ModelBoxMode, dx: Float, dy: Float) -> Unit,
+    onBoxPinched: (boxId: Long, mode: ModelBoxMode, zoom: Float) -> Unit,
+    onBoxModeToggled: (boxId: Long) -> Unit,
+    onBoxLabelsToggled: (boxId: Long) -> Unit,
+    onBoxClosed: (boxId: Long) -> Unit,
     onModelFailed: (boxId: Long) -> Unit,
     onErrorShown: () -> Unit,
 ) {
@@ -95,10 +104,16 @@ private fun ModelViewerContent(
             // so a drag that started the reorder keeps going.
             key(box.id) {
                 ModelBoxOverlay(
+                    modelName = box.entry.displayName,
                     bounds = box.bounds,
+                    mode = box.mode,
+                    areLabelsVisible = box.areLabelsVisible,
                     onTouched = { onBoxTouched(box.id) },
-                    onDrag = { dx, dy -> onBoxDragged(box.id, dx, dy) },
-                    onPinch = { zoom -> onBoxPinched(box.id, zoom) },
+                    onDrag = { mode, dx, dy -> onBoxDragged(box.id, mode, dx, dy) },
+                    onPinch = { mode, zoom -> onBoxPinched(box.id, mode, zoom) },
+                    onModeToggled = { onBoxModeToggled(box.id) },
+                    onLabelsToggled = { onBoxLabelsToggled(box.id) },
+                    onClose = { onBoxClosed(box.id) },
                 )
             }
         }

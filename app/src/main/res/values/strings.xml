@@ -5,6 +5,11 @@
     <string name="model_picker_title">Choose a model</string>
     <string name="model_picker_empty">No models found</string>
 
+    <!-- Box buttons: read by TalkBack. -->
+    <string name="model_box_interaction_mode">Rotate and zoom the model</string>
+    <string name="model_box_labels">Show part labels</string>
+    <string name="model_box_close">Close %1$s</string>
+
     <string name="error_not_found">Model file not found</string>
     <string name="error_storage">Could not read the model file</string>
     <string name="error_invalid_data">This model file is damaged or not supported</string>

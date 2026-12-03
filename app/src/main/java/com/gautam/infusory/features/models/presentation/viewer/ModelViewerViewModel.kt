@@ -69,13 +69,33 @@ class ModelViewerViewModel(
         if (reordered === current.boxes) current else current.copy(boxes = reordered)
     }
 
-    /** One finger dragged the box by ([dx], [dy]) pixels. */
-    fun onBoxDragged(boxId: Long, dx: Float, dy: Float) =
-        updateBounds(boxId) { it.movedBy(dx, dy, area) }
+    /**
+     * One finger dragged the box by ([dx], [dy]) pixels. [mode] is the mode the gesture
+     * started in (locked by the gesture code), not the box's mode now: see [ModelBox.dragged].
+     */
+    fun onBoxDragged(boxId: Long, mode: ModelBoxMode, dx: Float, dy: Float) =
+        updateBox(boxId) { it.dragged(mode, dx, dy, area) }
 
-    /** Two fingers pinched the box: [zoom] > 1 grows it, < 1 shrinks it. */
-    fun onBoxPinched(boxId: Long, zoom: Float) =
-        updateBounds(boxId) { it.scaledBy(zoom, area) }
+    /** Two fingers pinched the box: [zoom] > 1 = fingers apart. See [ModelBox.pinched]. */
+    fun onBoxPinched(boxId: Long, mode: ModelBoxMode, zoom: Float) =
+        updateBox(boxId) { it.pinched(mode, zoom, area) }
+
+    /** The interaction-mode button: normal <-> interaction. */
+    fun onBoxModeToggled(boxId: Long) = updateBox(boxId) { box ->
+        val next = if (box.mode == ModelBoxMode.Normal) ModelBoxMode.Interaction else ModelBoxMode.Normal
+        box.copy(mode = next)
+    }
+
+    /** The label button: show <-> hide this box's part labels. */
+    fun onBoxLabelsToggled(boxId: Long) = updateBox(boxId) { it.copy(areLabelsVisible = !it.areLabelsVisible) }
+
+    /**
+     * The close button. Removing the box from the state is all the ViewModel does: the 3D layer
+     * sees the box is gone and frees every resource of its model.
+     */
+    fun onBoxClosed(boxId: Long) = _state.update { current ->
+        current.copy(boxes = current.boxes.filterNot { it.id == boxId })
+    }
 
     /** The renderer could not build a model from its data: drop the box and tell the user. */
     fun onModelFailed(boxId: Long) = _state.update { current ->
@@ -108,16 +128,13 @@ class ModelViewerViewModel(
     }
 
     /**
-     * Replaces one box's bounds. If nothing changed (e.g. dragging against the screen edge),
-     * the new state equals the old one and StateFlow emits nothing: no recomposition, no redraw.
+     * Replaces one box. If nothing changed (e.g. dragging against the screen edge, or rotating
+     * past the up/down limit), the new state equals the old one and StateFlow emits nothing:
+     * no recomposition, no redraw.
      */
-    private inline fun updateBounds(boxId: Long, crossinline change: (ModelBounds) -> ModelBounds) =
+    private inline fun updateBox(boxId: Long, crossinline change: (ModelBox) -> ModelBox) =
         _state.update { current ->
-            current.copy(
-                boxes = current.boxes.map { box ->
-                    if (box.id == boxId) box.copy(bounds = change(box.bounds)) else box
-                },
-            )
+            current.copy(boxes = current.boxes.map { box -> if (box.id == boxId) change(box) else box })
         }
 
     /**
