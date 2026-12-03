@@ -24,6 +24,7 @@ private val BorderColor = Color.White.copy(alpha = 0.35f)
 @Composable
 internal fun ModelBoxOverlay(
     bounds: ModelBounds,
+    onTouched: () -> Unit,
     onDrag: (dx: Float, dy: Float) -> Unit,
     onPinch: (zoom: Float) -> Unit,
     modifier: Modifier = Modifier,
@@ -31,6 +32,7 @@ internal fun ModelBoxOverlay(
     // pointerInput(Unit) starts its coroutine once and keeps it for the whole gesture life
     // of the box. rememberUpdatedState lets it always call the LATEST callbacks without
     // restarting (a restart would cancel a drag in progress).
+    val currentOnTouched by rememberUpdatedState(onTouched)
     val currentOnDrag by rememberUpdatedState(onDrag)
     val currentOnPinch by rememberUpdatedState(onPinch)
 
@@ -38,6 +40,7 @@ internal fun ModelBoxOverlay(
         modifier
             .placedAt(bounds)
             .border(1.dp, BorderColor)
+            .pointerInput(Unit) { detectModelBoxTouchDown { currentOnTouched() } }
             .pointerInput(Unit) {
                 detectModelBoxGestures(
                     onDrag = { dx, dy -> currentOnDrag(dx, dy) },

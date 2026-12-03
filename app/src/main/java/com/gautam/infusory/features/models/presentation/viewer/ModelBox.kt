@@ -17,6 +17,18 @@ data class ModelBox(
 )
 
 /**
+ * This list with box [boxId] moved to the end, i.e. on top (the list order is the z-order).
+ *
+ * Returns the SAME list if that box is already on top or not found, so the state does not
+ * change and nothing is redrawn when you touch the top box again.
+ */
+fun List<ModelBox>.withBoxOnTop(boxId: Long): List<ModelBox> {
+    val index = indexOfFirst { it.id == boxId }
+    if (index < 0 || index == lastIndex) return this
+    return toMutableList().apply { add(removeAt(index)) }
+}
+
+/**
  * The area the boxes live in (the whole screen), in pixels.
  *
  * @property minBoxSide the smallest a box may be pinched to. Comes from dp, so a box stays big

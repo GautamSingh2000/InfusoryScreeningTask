@@ -51,6 +51,7 @@ fun ModelSceneView(
     // non-Compose object". It runs synchronously on the main thread (Filament's thread) in the
     // same frame, without starting and cancelling a coroutine on every drag event.
     SideEffect {
+        var drawPosition = 0 // counts only boxes that really have a 3D model
         for (box in boxes) {
             val instance = instances[box.id] ?: try {
                 sceneRenderer.addModel(box.data.glb).also { instances[box.id] = it }
@@ -67,6 +68,8 @@ fun ModelSceneView(
                 width = bounds.width.roundToInt(),
                 height = bounds.height.roundToInt(),
             )
+            // The list order is the z-order (last = on top); the 3D draw order follows it.
+            sceneRenderer.setDrawPosition(instance, drawPosition++)
         }
     }
 

@@ -148,6 +148,18 @@ class SceneRenderer(context: Context) : DefaultLifecycleObserver {
         requestRender()
     }
 
+    /**
+     * Puts [model] at draw [position]: 0 is drawn first (bottom), the last one is drawn last
+     * (on top). Each View is blended over the ones before it, so draw order IS z-order.
+     * Already in place -> returns at once, so it is cheap to call for every box on every update.
+     */
+    fun setDrawPosition(model: ModelInstance, position: Int) {
+        if (models.getOrNull(position) === model) return
+        if (!models.remove(model)) return // not ours (or already destroyed)
+        models.add(position.coerceAtMost(models.size), model)
+        requestRender()
+    }
+
     /** Marks the screen as changed; it will be redrawn on the next vsync. */
     fun requestRender() {
         isDirty = true

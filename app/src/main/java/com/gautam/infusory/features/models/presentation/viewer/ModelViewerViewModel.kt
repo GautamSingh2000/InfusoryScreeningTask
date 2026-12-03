@@ -62,6 +62,13 @@ class ModelViewerViewModel(
         }
     }
 
+    /** A finger went down on the box: bring it to the front, like a window on a desktop. */
+    fun onBoxTouched(boxId: Long) = _state.update { current ->
+        val reordered = current.boxes.withBoxOnTop(boxId)
+        // Same list = already on top: return the same state, so StateFlow emits nothing.
+        if (reordered === current.boxes) current else current.copy(boxes = reordered)
+    }
+
     /** One finger dragged the box by ([dx], [dy]) pixels. */
     fun onBoxDragged(boxId: Long, dx: Float, dy: Float) =
         updateBounds(boxId) { it.movedBy(dx, dy, area) }

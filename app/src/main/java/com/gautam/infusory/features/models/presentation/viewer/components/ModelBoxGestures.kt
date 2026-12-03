@@ -5,6 +5,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEvent
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.positionChange
@@ -66,6 +67,19 @@ internal suspend fun PointerInputScope.detectModelBoxGestures(
         }
     }
 }
+
+/**
+ * Calls [onTouchDown] when the first finger lands anywhere on the box, and does nothing else.
+ *
+ * It listens in the Initial pass (parents see a touch BEFORE their children) and consumes
+ * nothing. So it fires even when the finger lands on a child such as a button, and the
+ * button and [detectModelBoxGestures] still get the same touch as usual.
+ */
+internal suspend fun PointerInputScope.detectModelBoxTouchDown(onTouchDown: () -> Unit) =
+    awaitEachGesture {
+        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        onTouchDown()
+    }
 
 // Index loops: these run for every touch event, so no Iterator/lambda objects are created.
 

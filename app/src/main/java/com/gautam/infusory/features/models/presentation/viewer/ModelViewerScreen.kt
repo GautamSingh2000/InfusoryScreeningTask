@@ -42,6 +42,7 @@ fun ModelViewerScreen(viewModel: ModelViewerViewModel = koinViewModel()) {
         onAddModelClick = viewModel::onAddModelClick,
         onModelPicked = viewModel::onModelPicked,
         onPickerDismissed = viewModel::onPickerDismissed,
+        onBoxTouched = viewModel::onBoxTouched,
         onBoxDragged = viewModel::onBoxDragged,
         onBoxPinched = viewModel::onBoxPinched,
         onModelFailed = viewModel::onModelFailed,
@@ -57,6 +58,7 @@ private fun ModelViewerContent(
     onAddModelClick: () -> Unit,
     onModelPicked: (ModelEntry) -> Unit,
     onPickerDismissed: () -> Unit,
+    onBoxTouched: (boxId: Long) -> Unit,
     onBoxDragged: (boxId: Long, dx: Float, dy: Float) -> Unit,
     onBoxPinched: (boxId: Long, zoom: Float) -> Unit,
     onModelFailed: (boxId: Long) -> Unit,
@@ -88,10 +90,13 @@ private fun ModelViewerContent(
         // Layer 2: one transparent touch box per model, exactly over its 3D rectangle. Same
         // order as the 3D draw order, so the box drawn on top is also the one that gets touched.
         for (box in state.boxes) {
-            // key(): each box keeps its own gesture state even when the list around it changes.
+            // key(): each box keeps its own gesture state even when the list changes. When a
+            // box is brought to the front, Compose MOVES its node instead of rebuilding it,
+            // so a drag that started the reorder keeps going.
             key(box.id) {
                 ModelBoxOverlay(
                     bounds = box.bounds,
+                    onTouched = { onBoxTouched(box.id) },
                     onDrag = { dx, dy -> onBoxDragged(box.id, dx, dy) },
                     onPinch = { zoom -> onBoxPinched(box.id, zoom) },
                 )
