@@ -12,3 +12,8 @@ local.properties
 # Local AI assistant instructions and private docs (not for GitHub)
 /.claude/
 /docs/
+
+# Release signing: key + passwords stay on this machine only
+*.jks
+*.keystore
+/keystore.properties

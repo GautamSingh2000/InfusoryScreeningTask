@@ -1,131 +1,153 @@
-STEP 1 - SHOW ONE 3D MODEL ON SCREEN
+# 3D Model Viewer
 
-====================================
+An Android app that shows several 3D models on the screen at the same time.
+Each model sits in its own box. You can move the box, resize it, rotate the model, zoom in,
+and show the names of the model's parts.
 
- AFTER THIS STEP ONE COMMIT WHAT YOU SEE WHEN YOU OPEN THE APP
-----------------------------------
-A dark grey screen with ONE 3D model in the middle: the light bulb (Bulb.glb).
-It is centred, fully visible, and lit like it is standing in sunlight.
-No buttons yet, no touch yet. That comes in later steps.
+- **APK:** `app-release.apk` (signed, 24 MB)
+- **Video walkthrough:** `<VIDEO_URL>`
+- **Code:** `<GITHUB_REPO_URL>`
 
-Goal of this step: prove that we can take a .glb file and draw it on the phone.
-This is the hardest part for me. Everything after this builds on it.
+Built with Kotlin and Jetpack Compose. Works on Android 7.0 (API 24) and newer.
 
-I use Google's 3D library "Filament" to read the .glb file and draw it into
-one SurfaceView that fills the screen.
+---
 
+## How to use it
 
-THE 3D WORDS I COME TO KNOW, EXPLAINED LIKE MAKING A MOVIE
--------------------------------------------
-Engine       = the film studio. It talks to the phone's graphics chip (GPU) and
-creates everything else. We have ONE for the whole app.
+1. Tap **Add model** and pick a model. Add as many as you like.
+2. **Drag** a box with one finger to move it. **Pinch** with two fingers to make it bigger or smaller.
+3. Each box has three buttons:
+   - **Rotate button:** turns on interaction mode (the box gets a blue outline). Now one finger
+     **rotates** the model and a pinch **zooms** it. The box itself stays still. Tap again to go back.
+   - **Label button:** shows or hides the names of the model's parts.
+   - **X button:** closes the model and frees its memory.
+4. Touching a box brings it to the front.
 
-Scene        = the stage. A list of things to draw: the model + the lights.
+The two modes never mix. When your first finger touches a box, that box and its mode are locked
+until you lift all fingers. A second finger landing on another box can't move or close it.
 
-Camera       = where we film from. It stands in front of the model and looks at
-its centre. "Field of view" (45 degrees) = how wide the lens is.
+---
 
-View         = "film THIS scene with THIS camera and show it in THIS rectangle
-of the screen". That rectangle is called the "viewport".
-Every model gets its own View. Later, 5 models = 5 Views,
-each in its own box, all on the same screen.
+## Which 3D library and why
 
-Renderer     = the projector. It draws each frame.
+I used **Filament** (Google's 3D engine) with its **gltfio** add-on for loading `.glb` files.
 
-SwapChain    = the screen the projector shines on. It is the drawing buffer of
-our one SurfaceView.
+- It's small and fast, made for phones, and runs on old GPUs (OpenGL ES 3.0).
+- It gives me full control over what costs speed and memory, which matters most for this task.
+- It tells me where each part of a model is in 3D, which I need for the labels.
 
-Directional light = the sun. Parallel rays coming from one direction.
+I didn't use SceneView. It's easier to start with, but it would create a separate drawing surface
+for every model, and that's the slowest setup on a cheap phone.
 
-Ambient light     = soft light from all directions, so the dark side of the
-model is not pitch black. We describe it with just 3
-numbers (no image file), which saves memory.
+---
 
-WHAT WE DID, STEP BY STEP
--------------------------
-1. Inspected the 5 model files first (before writing any code).
-   Why: on a cheap phone, model size decides speed. We found:
-    - Fiagena has the most triangles (~148,000).
-    - Microscope has the most parts (123 meshes, 21 materials).
-    - solarsystem has very big textures (one is 4096 x 2048). These need about
-      90 MB of graphics memory. We need to shrink them .
-    - Bug in the given file: solarsystem has a label "Bronchial tree"
-      (copied by mistake from the Lungs model). Good to mention in the README.
+## How it works (in short)
 
-2. Renamed the package from com.gautam.Infusory to com.gautam.infusory.
-   Why: Android/Kotlin package names are always lowercase.
+- **One drawing surface for all models.** Every model is drawn into the same full-screen surface,
+  each in its own rectangle. Moving or resizing a box just changes that rectangle. Nothing is
+  re-created.
+- **The boxes are see-through layers** on top of the 3D. They only hold the outline and the three
+  buttons.
+- **Labels** come from the `.glb` file itself (`extras.prop` on each part). On every frame I work
+  out where each part is on the screen and draw its name there, with a dot and a short line. The
+  labels follow the parts while you rotate or zoom.
+- **Closing a model** removes it from the scene and destroys everything that belonged to it:
+  the model, its camera, its view and its scene. If it was still loading, the loading is cancelled.
+- **Code structure:** `core/` for shared code, and `features/models/` split into `data`, `domain`
+  and `presentation`.
 
-3. Copied the 5 .glb files into app/src/main/assets/models/.
-   Why: the task says to bundle them inside the app.
+---
 
-4. Added Filament to Gradle (filament-android + gltfio-android, version 1.81.0).
-    - filament = the 3D engine.
-    - gltfio   = reads .glb files and has ready-made materials.
+## What I did for performance
 
-5. Told Gradle to store .glb files UNCOMPRESSED in the APK (noCompress "glb").
-   Why: then Android can "memory-map" the file. The phone reads the file
-   straight from the APK as needed, instead of copying 5 MB into Java memory.
-   Less memory = fewer garbage collection pauses on low-end phones.
+The task says performance matters most, so most of my time went here.
 
-6. Wrote the code (5 small files):
+1. **Measured first.** I checked every model's triangle count and texture sizes before
+   optimising anything.
+2. **Shrank oversized textures.** The solar system model had very large textures (up to 4096
+   pixels wide). Those alone needed about **89 MB** of GPU memory, more than the other four models
+   together. I resized them to at most 1024 pixels: now about **17 MB**, and it looks the same on a
+   phone screen.
+3. **Draw only when something changes.** If nothing moves, nothing is drawn. That saves the GPU
+   and the battery.
+4. **Removed an extra drawing pass.** By default Filament draws everything a second time for
+   effects like colour correction. I turned it off and let the screen buffer handle the colours
+   instead. That saves a lot of GPU work and memory.
+5. **No expensive effects.** No shadows, no blur, no anti-aliasing. Just one simple light.
+6. **Automatic quality drop.** If the phone can't keep up, the app draws the 3D at 85% (then
+   70%) of the screen resolution and lets the screen stretch it. The user barely notices, but
+   the GPU does far less work. This only kicks in when it's needed.
+7. **Load in the background.** Model files are read off the main thread, and textures load over
+   several frames, so the app doesn't freeze while a model appears.
+8. **Smaller app.** Code shrinking is on (R8). Both 64-bit and 32-bit phones are supported, since
+   many cheap phones are 32-bit.
 
-   InfusoryApplication.kt
-   Loads Filament's code once when the app starts.
-   Why there: it must happen before any 3D code runs.
+### Results
 
-   core/util/AssetManagerExt.kt  ->  mapAsset()
-   Reads a .glb from the APK using memory-mapping (see point 5).
+All 5 models on screen, one being rotated:
 
-   core/render/SceneRenderer.kt  (the boss of all 3D)
-    - Creates the ONE Engine, ONE Renderer, ONE SwapChain.
-    - Creates the sun + ambient light, shared by every model.
-    - addModel(): turns .glb bytes into a 3D model and shows it.
-    - Render loop: only draws when something changed ("dirty" flag).
-      A game redraws 60 times a second even when nothing moves. We don't.
-      Idle screen = no GPU work = no battery drain, no heat.
-    - Pauses drawing when the app goes to background, resumes when back.
-    - destroy(): frees every GPU object, in reverse order of creation.
+| | Before | After |
+|---|---|---|
+| Frames per second | 54 | **60** |
+| Slow frames (stutters) | 10 | **0** |
+| GPU memory | 273 MB | **126 MB** |
+| Total app memory | 432 MB | **about 250 MB** |
 
-   core/render/ModelInstance.kt  (one model)
-    - Holds the model's own Scene, Camera and View.
-    - "Fit into unit cube": models come in different sizes (metres,
-      centimetres). We shrink/grow each one to fit a 2x2x2 box at the
-      centre. Then ONE camera setup works for EVERY model.
-    - Places the camera at exactly the distance where the whole model fits.
-    - setViewport(): which rectangle of the screen this model draws into.
-      If the rectangle is tall, it fits the width; if wide, it fits the
-      height. So the model always fits, even after you rotate the phone.
-    - Turns shadows off (shadows are the most expensive effect).
+- **Slow-phone test:** I made the app draw every model 6 times per frame to act like a weak
+  phone. It lowered its quality by itself within about 3 seconds and stayed at **44–49 fps**.
+- **Memory leak test:** I added 5 models and closed them all, three times in a row. Memory came
+  back to the same level each time (about 140 MB), so closing models really frees them.
 
-   features/viewer/presentation/viewer/ViewerScreen.kt
-    - Puts the SurfaceView on screen (inside Compose).
-    - Loads Bulb.glb on a background thread (Dispatchers.IO), then hands
-      it to Filament on the main thread.
-    - Connects the renderer to the screen's lifecycle: pause, resume,
-      and free everything when the screen is closed.
+Measured with Android's `dumpsys` tools and Filament's own GPU timing.
 
-   MainActivity.kt
-   The ONLY Activity. It just shows ViewerScreen.
+---
 
-STEP 2 - "ADD MODEL" BUTTON + LIST OF THE 5 MODELS
-==================================================
+## Trade-offs I made
 
-WHAT YOU SEE WHEN YOU OPEN THE APP
-----------------------------------
-- An empty dark screen with an "Add model" button (bottom-right).
-- Tap it -> a sheet slides up from the bottom: "Choose a model" with
-  Bulb, Fiagena, Lungs, Microscope, Solarsystem.
-- Tap a name -> the sheet slides away and that model appears.
-- Tap again and pick another -> a second model appears, slightly shifted.
-  You can add all 5 (or the same one twice). They overlap; where one box is
-  empty you see the model behind it.
-- No moving or resizing yet. That is Step 3.
+- **Simple lighting.** Models look a little flatter than in a desktop viewer, but they're much
+  cheaper to draw.
+- **Quality only goes down, never back up** during a session. That stops the picture from
+  flickering between sharp and soft.
+- **All labels are drawn on one shared layer.** That's faster, but where boxes overlap, the back
+  box's buttons can appear over the front box's labels.
+- **I didn't simplify the 3D shapes.** I focused on memory first, because that's what hurts most
+  on a 2–3 GB phone.
 
-Tested on the phone (vivo V2059): list shows all 5, adding works, all 5
-models on screen at once, no crash.
+---
 
+## Known issues and limits
 
-THE BIG IDEA IN ONE SENTENCE
-----------------------------
-The ViewModel keeps a LIST of the models on screen (the "state"); the 3D
-layer simply makes Filament match that list.
+- **I haven't tested on a real low-end phone yet.** My test phone is mid-range. The automatic
+  quality drop and the smaller textures are there to protect slower phones.
+- **Portrait only.** On tablets and foldables, Android 16+ may ignore this.
+- Boxes are see-through, so you can see a model behind another box.
+- In a very small box, long part names get shortened ("Coarse Adjust…").
+- The solar system file contains a "Bronchial tree" label. That's in the provided file, not a bug
+  in the app.
+
+---
+
+## What I'd improve with more time
+
+- **Compressed textures** (KTX2): 4–8 times less GPU memory.
+- **Simpler meshes** for the heaviest model (Fiagena, 148,000 triangles).
+- **Share one copy** when the same model is added twice, instead of loading it again.
+- **Raise the quality back up** when the phone has spare power.
+- **Automated performance tests** on a real low-end phone.
+- **Support screen rotation.**
+
+---
+
+## Tested on
+
+**vivo V2059:** MediaTek MT6785 chip, Mali-G76 GPU, 8 GB RAM, Android 13.
+
+Tests: 37 unit tests, plus 7 tests on the phone that use real two-finger touches to check that
+the two modes never mix.
+
+## Build it yourself
+
+```
+./gradlew :app:assembleRelease     # release APK
+./gradlew :app:testDebugUnitTest   # unit tests
+```

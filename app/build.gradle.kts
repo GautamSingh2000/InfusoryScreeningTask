@@ -1,7 +1,20 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
 }
+
+// Release signing key, from keystore.properties at the project root (gitignored, like the
+// .jks itself). No file -> the release APK is built unsigned, so a fresh clone still builds.
+// A file with a key missing fails the build instead of producing a wrongly signed APK.
+val keystorePropertiesFile: File = rootProject.file("keystore.properties")
+val keystoreProperties = Properties().apply {
+    if (keystorePropertiesFile.exists()) keystorePropertiesFile.inputStream().use(::load)
+}
+
+fun Properties.required(key: String): String =
+    getProperty(key) ?: error("keystore.properties: '$key' is missing")
 
 android {
     namespace = "com.gautam.infusory"
@@ -25,8 +38,20 @@ android {
         }
     }
 
+    signingConfigs {
+        if (keystorePropertiesFile.exists()) {
+            create("release") {
+                storeFile = rootProject.file(keystoreProperties.required("storeFile"))
+                storePassword = keystoreProperties.required("storePassword")
+                keyAlias = keystoreProperties.required("keyAlias")
+                keyPassword = keystoreProperties.required("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
+            signingConfig = signingConfigs.findByName("release")
             // R8: removes unused code and resources, shortens names, optimises bytecode.
             // Filament's AARs ship their own keep rules for the classes its C++ code calls;
             // labels are parsed through the JsonElement tree, so kotlinx.serialization needs none.
