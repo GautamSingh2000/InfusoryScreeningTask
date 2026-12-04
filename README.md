@@ -6,7 +6,7 @@ and show the names of the model's parts.
 
 - **APK:** [app-release.apk](https://github.com/GautamSingh2000/InfusoryScreeningTask/releases/latest/download/app-release.apk)
   (signed, 24 MB, from the [v1.0 release](https://github.com/GautamSingh2000/InfusoryScreeningTask/releases/latest))
-- **Video walkthrough:** `<VIDEO_URL>`
+- **Video walkthrough:** [https://drive.google.com/file/d/1LQPu_T4YHWA-b4by8jey5R9766pVqPwe/view?usp=sharing]
 - **Code:** [github.com/GautamSingh2000/InfusoryScreeningTask](https://github.com/GautamSingh2000/InfusoryScreeningTask)
 
 Built with Kotlin and Jetpack Compose. Works on Android 7.0 (API 24) and newer.
