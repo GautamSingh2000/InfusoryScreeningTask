@@ -4,9 +4,10 @@ An Android app that shows several 3D models on the screen at the same time.
 Each model sits in its own box. You can move the box, resize it, rotate the model, zoom in,
 and show the names of the model's parts.
 
-- **APK:** `app-release.apk` (signed, 24 MB)
+- **APK:** [app-release.apk](https://github.com/GautamSingh2000/InfusoryScreeningTask/releases/latest/download/app-release.apk)
+  (signed, 24 MB, from the [v1.0 release](https://github.com/GautamSingh2000/InfusoryScreeningTask/releases/latest))
 - **Video walkthrough:** `<VIDEO_URL>`
-- **Code:** `<GITHUB_REPO_URL>`
+- **Code:** [github.com/GautamSingh2000/InfusoryScreeningTask](https://github.com/GautamSingh2000/InfusoryScreeningTask)
 
 Built with Kotlin and Jetpack Compose. Works on Android 7.0 (API 24) and newer.
 
